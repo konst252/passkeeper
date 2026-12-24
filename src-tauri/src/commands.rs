@@ -656,6 +656,10 @@ pub fn import_legacy_file(
     let raw = fs::read(&file_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
     let lower = file_path.to_lowercase();
 
+    if lower.ends_with(".dat") {
+        return Err("Файлы .dat из PK.exe (и папки PKBackUp) зашифрованы в закрытом формате. Откройте базу в старом PK.exe и сделайте экспорт в Outfile.xml (или Outfile.html).".into());
+    }
+
     let (new_sections, new_entries) = if lower.ends_with(".html") || lower.ends_with(".htm") {
         let pw = legacy_password.unwrap_or_default();
         parse_pk_outfile_html(&raw, &pw)?
@@ -708,6 +712,16 @@ pub fn import_legacy_file(
     for mut e in new_entries {
         if let Some(mapped_sec) = section_id_map.get(&e.section_id) {
             e.section_id = mapped_sec.clone();
+        }
+        let is_dup = vault.entries.iter().any(|existing| {
+            existing.deleted_at.is_none()
+                && existing.section_id == e.section_id
+                && existing.title == e.title
+                && existing.login == e.login
+                && existing.password == e.password
+        });
+        if is_dup {
+            continue;
         }
         e.id = Uuid::new_v4().to_string();
         e.updated_at = now;

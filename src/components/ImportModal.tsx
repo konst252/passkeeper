@@ -42,10 +42,16 @@ export function ImportModal({ open, onClose }: Props) {
       );
       await setUnlockedVault(res.vault);
       setLegacyPassword("");
-      setDoneMsg(
-        `Перенесено: разделов — ${res.sectionsAdded}, записей — ${res.entriesAdded}.`
-      );
-      toast(`Импортировано записей: ${res.entriesAdded}`, "success");
+      if (res.entriesAdded === 0) {
+        setDoneMsg(
+          `Новых записей не найдено (разделов добавлено: ${res.sectionsAdded}). Возможно, записи уже были импортированы ранее или файл пустой.`
+        );
+      } else {
+        setDoneMsg(
+          `Перенесено: разделов — ${res.sectionsAdded}, записей — ${res.entriesAdded}.`
+        );
+      }
+      toast(`Импортировано записей: ${res.entriesAdded}`, res.entriesAdded > 0 ? "success" : "info");
     } catch (err) {
       setError(String(err));
     } finally {
@@ -69,10 +75,15 @@ export function ImportModal({ open, onClose }: Props) {
           </button>
         </div>
 
-        <p className="mb-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-          Выберите <strong>Outfile.html</strong> (зашифрованный экспорт старого
-          «Хранителя паролей») или <strong>XML</strong>. Расшифровка выполняется
-          строго локально — старые файлы не изменяются.
+        <p className="mb-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Рекомендуемый способ — выбрать <strong>Outfile.xml</strong> из
+          старого «Хранителя паролей» (пароль не требуется). Также
+          поддерживается зашифрованный <strong>Outfile.html</strong>.
+        </p>
+        <p className="mb-4 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">
+          Файлы <strong>.dat</strong> из папки <strong>PKBackUp</strong>{" "}
+          напрямую не открываются — сначала откройте базу в старом{" "}
+          <code>PK.exe</code> и экспортируйте в <strong>Outfile.xml</strong>.
         </p>
 
         <form onSubmit={handleImport} className="space-y-4">
@@ -83,7 +94,9 @@ export function ImportModal({ open, onClose }: Props) {
           >
             <FileText className="h-5 w-5" />
             <span className="truncate">
-              {filePath ? filePath.split(/[\\/]/).pop() : "Выбрать файл Outfile.html или .xml"}
+              {filePath
+                ? filePath.split(/[\\/]/).pop()
+                : "Выбрать Outfile.xml или Outfile.html"}
             </span>
           </button>
 

@@ -322,10 +322,18 @@ fn append_note(notes: &mut String, extra: &str) {
     notes.push_str(extra);
 }
 
-/// Parses plain XML export produced by Password Keeper v2.7.6.
+/// Parses XML export produced by Password Keeper v2.7.6.
+/// Supports both:
+/// 1. Native PK v2.7.6 format:
+///    `<Section name="..."><Account name="Аккаунт" value="Title"><Item name="Логин">...</Item></Account></Section>`
+/// 2. Generic tag-based format (`<login>`, `<password>`, `<url>`, `<email>`, `<notes>`).
 pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), String> {
+    let header_probe = String::from_utf8_lossy(&xml_bytes[..xml_bytes.len().min(160)]).to_lowercase();
     let text = if xml_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         String::from_utf8_lossy(&xml_bytes[3..]).into_owned()
+    } else if header_probe.contains("windows-1251") || header_probe.contains("cp1251") {
+        let (decoded, _, _) = WINDOWS_1251.decode(xml_bytes);
+        decoded.into_owned()
     } else if std::str::from_utf8(xml_bytes).is_ok() {
         String::from_utf8_lossy(xml_bytes).into_owned()
     } else {
@@ -334,8 +342,31 @@ pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), Stri
     };
 
     let now = Utc::now().timestamp_millis();
-    let re_section = Regex::new(r#"(?is)<(?:section|razdel|group)[^>]*?(?:name|title)\s*=\s*['"]([^'"]*)['"][^>]*>(.*?)</(?:section|razdel|group)>"#).unwrap();
-    let re_item = Regex::new(r#"(?is)<(?:account|entry|item|record)[^>]*>(.*?)</(?:account|entry|item|record)>"#).unwrap();
+    let re_section = Regex::new(
+        r#"(?is)<(?:section|razdel|group)\b([^>]*)>(.*?)</(?:section|razdel|group)>"#,
+    )
+    .unwrap();
+    let re_account = Regex::new(
+        r#"(?is)<(?:account|entry|item|record)\b([^>]*)>(.*?)</(?:account|entry|item|record)>"#,
+    )
+    .unwrap();
+    let re_attr = Regex::new(r#"(?is)\b([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap();
+    let re_kv_item = Regex::new(r#"(?is)<item\b([^>]*)>(.*?)</item>"#).unwrap();
+
+    let get_attr = |attrs: &str, wanted: &[&str]| -> String {
+        for cap in re_attr.captures_iter(attrs) {
+            let key = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_lowercase();
+            if wanted.iter().any(|w| *w == key) {
+                let raw = cap
+                    .get(2)
+                    .or_else(|| cap.get(3))
+                    .map(|m| m.as_str())
+                    .unwrap_or("");
+                return html_escape::decode_html_entities(raw).trim().to_string();
+            }
+        }
+        String::new()
+    };
 
     let extract_tag = |block: &str, names: &[&str]| -> String {
         for n in names {
@@ -355,9 +386,8 @@ pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), Stri
     let mut entries = Vec::new();
 
     for (s_idx, cap) in re_section.captures_iter(&text).enumerate() {
-        let s_name = html_escape::decode_html_entities(cap.get(1).map(|m| m.as_str()).unwrap_or(""))
-            .trim()
-            .to_string();
+        let s_attrs = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+        let s_name = get_attr(s_attrs, &["name", "title", "value"]);
         let body = cap.get(2).map(|m| m.as_str()).unwrap_or("");
         let sec_id = Uuid::new_v4().to_string();
         sections.push(Section {
@@ -372,21 +402,95 @@ pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), Stri
             deleted_at: None,
         });
 
-        for item_cap in re_item.captures_iter(body) {
-            let block = item_cap.get(1).map(|m| m.as_str()).unwrap_or("");
-            let title = extract_tag(block, &["name", "title", "account"]);
-            let login = extract_tag(block, &["login", "user", "username"]);
-            let password = extract_tag(block, &["password", "pass"]);
-            let url = extract_tag(block, &["web", "url", "site", "www"]);
-            let email = extract_tag(block, &["email", "e-mail", "mail"]);
-            let notes = extract_tag(block, &["comment", "notes", "note", "desc"]);
-            if title.is_empty() && login.is_empty() && password.is_empty() {
+        for item_cap in re_account.captures_iter(body) {
+            let acc_attrs = item_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            let block = item_cap.get(2).map(|m| m.as_str()).unwrap_or("");
+
+            // Native PK v2.7.6 puts fixed label "Аккаунт" in `name` and actual title in `value`.
+            let attr_value = get_attr(acc_attrs, &["value"]);
+            let attr_name = get_attr(acc_attrs, &["name", "title"]);
+            let mut title = if !attr_value.is_empty() {
+                attr_value
+            } else if !attr_name.eq_ignore_ascii_case("аккаунт")
+                && !attr_name.eq_ignore_ascii_case("account")
+            {
+                attr_name
+            } else {
+                String::new()
+            };
+
+            let mut login = String::new();
+            let mut password = String::new();
+            let mut url = String::new();
+            let mut email = String::new();
+            let mut notes = String::new();
+
+            // 1. Parse native PK v2.7.6 `<Item name="...">...</Item>` pairs
+            let mut found_kv = false;
+            for kv in re_kv_item.captures_iter(block) {
+                let item_attrs = kv.get(1).map(|m| m.as_str()).unwrap_or("");
+                let raw_field = get_attr(item_attrs, &["name", "title", "key"]);
+                if raw_field.is_empty() {
+                    continue;
+                }
+                found_kv = true;
+                let field_lower = raw_field.to_lowercase().trim_end_matches(':').trim().to_string();
+                let val_raw = kv.get(2).map(|m| m.as_str()).unwrap_or("");
+                let val = html_escape::decode_html_entities(val_raw)
+                    .replace("\r\n", "\n")
+                    .trim()
+                    .to_string();
+
+                match field_lower.as_str() {
+                    "аккаунт" | "account" | "название" | "имя" => {
+                        if title.is_empty() {
+                            title = val;
+                        }
+                    }
+                    "логин" | "login" | "пользователь" | "user" | "username" => login = val,
+                    "пароль" | "password" | "pass" => password = val,
+                    "web" | "сайт" | "url" | "адрес" | "www" => url = val,
+                    "e-mail" | "email" | "почта" | "mail" => email = val,
+                    "комментарий" | "коммент" | "comment" | "примечание" | "notes" | "note" => {
+                        append_note(&mut notes, &val)
+                    }
+                    _ => {
+                        if !val.is_empty() {
+                            append_note(&mut notes, &format!("{raw_field}: {val}"));
+                        }
+                    }
+                }
+            }
+
+            // 2. Fallback to tag-based format if no `<Item name="...">` pairs existed
+            if !found_kv {
+                if title.is_empty() {
+                    title = extract_tag(block, &["name", "title", "account"]);
+                }
+                login = extract_tag(block, &["login", "user", "username"]);
+                password = extract_tag(block, &["password", "pass"]);
+                url = extract_tag(block, &["web", "url", "site", "www"]);
+                email = extract_tag(block, &["email", "e-mail", "mail"]);
+                notes = extract_tag(block, &["comment", "notes", "note", "desc"]);
+            }
+
+            if title.is_empty()
+                && login.is_empty()
+                && password.is_empty()
+                && url.is_empty()
+                && email.is_empty()
+                && notes.is_empty()
+            {
                 continue;
             }
             entries.push(Entry {
                 id: Uuid::new_v4().to_string(),
                 section_id: sec_id.clone(),
-                title: if title.is_empty() { "Без названия".into() } else { title },
+                title: if title.is_empty() {
+                    "Без названия".into()
+                } else {
+                    title
+                },
                 login,
                 password,
                 url,
@@ -460,5 +564,39 @@ mod tests {
         assert_eq!(entries[0].notes, "Важная заметка");
 
         assert!(parse_pk_outfile_html(&raw, "wrong").is_err());
+    }
+
+    #[test]
+    fn imports_real_pk_xml_format() {
+        let xml = "<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n\
+            <Root Date=\"24.12.2026\" Source=\"Password Keeper v2.7.6\">\n\
+            \t<Section name=\"Форумы\">\n\
+            \t\t<Account name=\"Аккаунт\" value=\"Тестовый сайт\">\n\
+            \t\t\t<Item name=\"Логин\">user71</Item>\n\
+            \t\t\t<Item name=\"Пароль\">pass&amp;123</Item>\n\
+            \t\t\t<Item name=\"Web\">https://example.ru</Item>\n\
+            \t\t\t<Item name=\"E-mail\">u@example.ru</Item>\n\
+            \t\t\t<Item name=\"Комментарий\">Строка 1\r\nСтрока 2</Item>\n\
+            \t\t</Account>\n\
+            \t\t<Account name=\"Аккаунт\" value=\"Без ссылки\">\n\
+            \t\t\t<Item name=\"Логин\">anna</Item>\n\
+            \t\t\t<Item name=\"Пароль\">abc456</Item>\n\
+            \t\t</Account>\n\
+            \t</Section>\n\
+            </Root>";
+        let (raw, _, _) = WINDOWS_1251.encode(xml);
+        let (sections, entries) = parse_pk_xml(&raw).expect("xml parse ok");
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].name, "Форумы");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].title, "Тестовый сайт");
+        assert_eq!(entries[0].login, "user71");
+        assert_eq!(entries[0].password, "pass&123");
+        assert_eq!(entries[0].url, "https://example.ru");
+        assert_eq!(entries[0].email, "u@example.ru");
+        assert_eq!(entries[0].notes, "Строка 1\nСтрока 2");
+        assert_eq!(entries[1].title, "Без ссылки");
+        assert_eq!(entries[1].login, "anna");
+        assert_eq!(entries[1].password, "abc456");
     }
 }

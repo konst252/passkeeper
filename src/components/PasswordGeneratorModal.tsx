@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { RefreshCw, Copy, Check, X, Wand2 } from "lucide-react";
 import {
   DEFAULT_GEN_OPTIONS,
+  PASSWORD_PRESETS,
   evaluatePassword,
   generatePassword,
   type GeneratorOptions,
@@ -17,6 +18,7 @@ interface Props {
 export function PasswordGeneratorModal({ open, onClose, onApply }: Props) {
   const { copyWithTimer } = useVaultStore();
   const [opts, setOpts] = useState<GeneratorOptions>(DEFAULT_GEN_OPTIONS);
+  const [activePreset, setActivePreset] = useState<string | null>("simple");
   const [result, setResult] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -33,8 +35,29 @@ export function PasswordGeneratorModal({ open, onClose, onApply }: Props) {
   if (!open) return null;
 
   const strength = evaluatePassword(result);
-  const updateOpt = <K extends keyof GeneratorOptions>(k: K, v: GeneratorOptions[K]) => {
+  const updateOpt = <K extends keyof GeneratorOptions>(
+    k: K,
+    v: GeneratorOptions[K]
+  ) => {
     const next = { ...opts, [k]: v };
+    // Prevent unchecking the very last character pool in random mode
+    if (
+      next.mode === "random" &&
+      !next.lowercase &&
+      !next.uppercase &&
+      !next.digits &&
+      !next.symbols
+    ) {
+      return;
+    }
+    setActivePreset(null);
+    setOpts(next);
+    regen(next);
+  };
+
+  const applyPreset = (id: string, partial: Partial<GeneratorOptions>) => {
+    const next: GeneratorOptions = { ...opts, ...partial };
+    setActivePreset(id);
     setOpts(next);
     regen(next);
   };
@@ -62,6 +85,25 @@ export function PasswordGeneratorModal({ open, onClose, onApply }: Props) {
           >
             <X className="h-5 w-5" />
           </button>
+        </div>
+
+        {/* Quick presets */}
+        <div className="mb-3 grid grid-cols-4 gap-1.5">
+          {PASSWORD_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => applyPreset(p.id, p.options)}
+              className={`rounded-xl border px-2 py-2 text-center transition ${
+                activePreset === p.id
+                  ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  : "border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <div className="text-xs font-semibold">{p.label}</div>
+              <div className="text-[10px] text-slate-400">{p.hint}</div>
+            </button>
+          ))}
         </div>
 
         <div className="mb-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
@@ -124,7 +166,7 @@ export function PasswordGeneratorModal({ open, onClose, onApply }: Props) {
               </div>
               <input
                 type="range"
-                min={8}
+                min={4}
                 max={48}
                 value={opts.length}
                 onChange={(e) => updateOpt("length", Number(e.target.value))}
@@ -180,7 +222,7 @@ export function PasswordGeneratorModal({ open, onClose, onApply }: Props) {
               </div>
               <input
                 type="range"
-                min={3}
+                min={2}
                 max={7}
                 value={opts.wordCount}
                 onChange={(e) => updateOpt("wordCount", Number(e.target.value))}
@@ -207,7 +249,11 @@ export function PasswordGeneratorModal({ open, onClose, onApply }: Props) {
             }}
             className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+            {copied ? (
+              <Check className="h-4 w-4 text-emerald-500" />
+            ) : (
+              <Copy className="h-4 w-4" />
+            )}
             {copied ? "Скопирован" : "Копировать"}
           </button>
           {onApply && (

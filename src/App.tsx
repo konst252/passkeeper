@@ -357,7 +357,7 @@ export default function App() {
       {/* Main Content */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Desktop Sidebar: Sections */}
-        <aside className="hidden w-56 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 md:flex dark:border-slate-800 dark:bg-slate-900/40">
+        <aside className="hidden w-48 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 md:flex dark:border-slate-800 dark:bg-slate-900/40">
           <div className="space-y-0.5 p-2.5">
             <SidebarItem
               active={specialFilter === "all" && activeSectionId === null}
@@ -481,7 +481,7 @@ export default function App() {
         <section
           className={`${
             selectedEntry ? "hidden md:flex" : "flex"
-          } w-full flex-col border-r border-slate-200 bg-white md:w-80 md:shrink-0 dark:border-slate-800 dark:bg-slate-900/80`}
+          } w-full flex-col border-r border-slate-200 bg-white md:w-72 md:shrink-0 dark:border-slate-800 dark:bg-slate-900/80`}
         >
           {/* Mobile horizontal section pills */}
           <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 px-3 py-2 md:hidden dark:border-slate-800">
@@ -722,7 +722,7 @@ export default function App() {
                         onChange={(e) =>
                           void commitDraft({ ...draft, password: e.target.value })
                         }
-                        placeholder="Введите или сгенерируйте пароль"
+                        placeholder="Введите или сгенерируйте"
                         className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-3.5 pr-10 font-mono text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
                       />
                       <button

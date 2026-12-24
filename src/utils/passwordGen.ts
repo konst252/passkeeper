@@ -11,16 +11,82 @@ export interface GeneratorOptions {
 }
 
 export const DEFAULT_GEN_OPTIONS: GeneratorOptions = {
-  length: 18,
+  length: 8,
   lowercase: true,
-  uppercase: true,
+  uppercase: false,
   digits: true,
-  symbols: true,
+  symbols: false,
   excludeAmbiguous: true,
   mode: "random",
-  wordCount: 4,
+  wordCount: 3,
   separator: "-",
 };
+
+export interface PasswordPreset {
+  id: string;
+  label: string;
+  hint: string;
+  options: Partial<GeneratorOptions>;
+}
+
+export const PASSWORD_PRESETS: PasswordPreset[] = [
+  {
+    id: "pin",
+    label: "PIN",
+    hint: "6 цифр",
+    options: {
+      mode: "random",
+      length: 6,
+      lowercase: false,
+      uppercase: false,
+      digits: true,
+      symbols: false,
+      excludeAmbiguous: false,
+    },
+  },
+  {
+    id: "simple",
+    label: "Простой",
+    hint: "8 символов",
+    options: {
+      mode: "random",
+      length: 8,
+      lowercase: true,
+      uppercase: false,
+      digits: true,
+      symbols: false,
+      excludeAmbiguous: true,
+    },
+  },
+  {
+    id: "medium",
+    label: "Средний",
+    hint: "12 символов",
+    options: {
+      mode: "random",
+      length: 12,
+      lowercase: true,
+      uppercase: true,
+      digits: true,
+      symbols: false,
+      excludeAmbiguous: true,
+    },
+  },
+  {
+    id: "strong",
+    label: "Сложный",
+    hint: "18 + спец.",
+    options: {
+      mode: "random",
+      length: 18,
+      lowercase: true,
+      uppercase: true,
+      digits: true,
+      symbols: true,
+      excludeAmbiguous: true,
+    },
+  },
+];
 
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
 const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -57,7 +123,7 @@ function filterAmbiguous(chars: string, exclude: boolean): string {
 
 export function generatePassword(opts: GeneratorOptions): string {
   if (opts.mode === "passphrase") {
-    const count = Math.max(3, Math.min(8, opts.wordCount));
+    const count = Math.max(2, Math.min(8, opts.wordCount));
     const chosen: string[] = [];
     for (let i = 0; i < count; i++) {
       const w = WORDS[randomInt(WORDS.length)];
@@ -79,7 +145,7 @@ export function generatePassword(opts: GeneratorOptions): string {
   }
 
   const combined = validPools.join("");
-  const len = Math.max(6, Math.min(64, opts.length));
+  const len = Math.max(4, Math.min(64, opts.length));
   const chars: string[] = [];
 
   // Guarantee at least one char from each selected pool
