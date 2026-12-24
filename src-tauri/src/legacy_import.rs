@@ -342,16 +342,26 @@ pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), Stri
     };
 
     let now = Utc::now().timestamp_millis();
-    let re_section = Regex::new(
-        r#"(?is)<(?:section|razdel|group)\b([^>]*)>(.*?)</(?:section|razdel|group)>"#,
-    )
-    .unwrap();
-    let re_account = Regex::new(
-        r#"(?is)<(?:account|entry|item|record)\b([^>]*)>(.*?)</(?:account|entry|item|record)>"#,
-    )
-    .unwrap();
+    // Use per-tag regexes (Rust regex crate has no backreferences) so `<Account>` never closes at `</Item>`.
+    let re_section = Regex::new(r#"(?is)<section\b([^>]*)>(.*?)</section>"#).unwrap();
+    let re_razdel = Regex::new(r#"(?is)<razdel\b([^>]*)>(.*?)</razdel>"#).unwrap();
+    let re_group = Regex::new(r#"(?is)<group\b([^>]*)>(.*?)</group>"#).unwrap();
+
+    let re_account_tag = Regex::new(r#"(?is)<account\b([^>]*)>(.*?)</account>"#).unwrap();
+    let re_entry_tag = Regex::new(r#"(?is)<entry\b([^>]*)>(.*?)</entry>"#).unwrap();
+    let re_record_tag = Regex::new(r#"(?is)<record\b([^>]*)>(.*?)</record>"#).unwrap();
+    let re_item_block = Regex::new(r#"(?is)<item\b([^>]*)>(.*?)</item>"#).unwrap();
+
     let re_attr = Regex::new(r#"(?is)\b([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap();
     let re_kv_item = Regex::new(r#"(?is)<item\b([^>]*)>(.*?)</item>"#).unwrap();
+
+    let section_caps: Vec<_> = if re_section.is_match(&text) {
+        re_section.captures_iter(&text).collect()
+    } else if re_razdel.is_match(&text) {
+        re_razdel.captures_iter(&text).collect()
+    } else {
+        re_group.captures_iter(&text).collect()
+    };
 
     let get_attr = |attrs: &str, wanted: &[&str]| -> String {
         for cap in re_attr.captures_iter(attrs) {
@@ -385,7 +395,7 @@ pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), Stri
     let mut sections = Vec::new();
     let mut entries = Vec::new();
 
-    for (s_idx, cap) in re_section.captures_iter(&text).enumerate() {
+    for (s_idx, cap) in section_caps.into_iter().enumerate() {
         let s_attrs = cap.get(1).map(|m| m.as_str()).unwrap_or("");
         let s_name = get_attr(s_attrs, &["name", "title", "value"]);
         let body = cap.get(2).map(|m| m.as_str()).unwrap_or("");
@@ -402,7 +412,17 @@ pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), Stri
             deleted_at: None,
         });
 
-        for item_cap in re_account.captures_iter(body) {
+        let account_caps: Vec<_> = if re_account_tag.is_match(body) {
+            re_account_tag.captures_iter(body).collect()
+        } else if re_entry_tag.is_match(body) {
+            re_entry_tag.captures_iter(body).collect()
+        } else if re_record_tag.is_match(body) {
+            re_record_tag.captures_iter(body).collect()
+        } else {
+            re_item_block.captures_iter(body).collect()
+        };
+
+        for item_cap in account_caps {
             let acc_attrs = item_cap.get(1).map(|m| m.as_str()).unwrap_or("");
             let block = item_cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
