@@ -1,0 +1,197 @@
+name: Build & Release PassKeeper
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1. Generate all Windows & Android icons from app-icon.svg
+  # ------------------------------------------------------------------
+  prepare-icons:
+    name: Prepare Icons & Run Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install rsvg-convert
+        run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run frontend unit tests & TypeScript build
+        run: |
+          npm test
+          npm run build
+
+      - name: Generate Tauri icons
+        run: |
+          rsvg-convert -w 1024 -h 1024 app-icon.svg -o app-icon.png
+          npx tauri icon app-icon.png
+
+      - name: Upload generated icons
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-icons
+          path: src-tauri/icons/
+
+  # ------------------------------------------------------------------
+  # 2. Build Windows NSIS installer (.exe) + run Rust unit tests
+  # ------------------------------------------------------------------
+  build-windows:
+    name: Build Windows (NSIS .exe)
+    needs: prepare-icons
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download generated icons
+        uses: actions/download-artifact@v4
+        with:
+          name: tauri-icons
+          path: src-tauri/icons
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run Rust unit tests (crypto, merge, legacy import)
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Build Windows NSIS installer
+        run: npx tauri build --bundles nsis
+
+      - name: Collect installer artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-win | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/*setup.exe" -Destination "release-win/" -Force
+          Get-ChildItem release-win
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: passkeeper-windows-setup
+          path: release-win/*.exe
+
+      - name: Attach Windows installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: release-win/*.exe
+
+  # ------------------------------------------------------------------
+  # 3. Build Android APK
+  # ------------------------------------------------------------------
+  build-android:
+    name: Build Android (.apk)
+    needs: prepare-icons
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download generated icons
+        uses: actions/download-artifact@v4
+        with:
+          name: tauri-icons
+          path: src-tauri/icons
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust stable & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Rust cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android NDK & Platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;27.2.12479018" "platform-tools" "build-tools;35.0.0" "platforms;android-35"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Initialize Android project (Tauri v2)
+        run: npx tauri android init --ci
+
+      - name: Ensure Android permissions (Internet + Biometric)
+        run: |
+          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
+          fi
+          if ! grep -q "android.permission.USE_BIOMETRIC" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <application|' "$MANIFEST"
+          fi
+
+      - name: Build Android APK
+        run: |
+          npx tauri android build --apk --debug --target aarch64 --target armv7
+
+      - name: Collect APK artifact
+        run: |
+          mkdir -p release-android
+          find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec cp {} release-android/ \;
+          ls -la release-android
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: passkeeper-android-apk
+          path: release-android/*.apk
+
+      - name: Attach Android APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: release-android/*.apk

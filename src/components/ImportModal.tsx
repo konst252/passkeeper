@@ -1,0 +1,139 @@
+import { useState } from "react";
+import { Upload, X, FileText, Loader2, CheckCircle2 } from "lucide-react";
+import { api, pickImportFile } from "../utils/api";
+import { useVaultStore } from "../store/useVaultStore";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+}
+
+export function ImportModal({ open, onClose }: Props) {
+  const { setUnlockedVault, toast } = useVaultStore();
+  const [filePath, setFilePath] = useState("");
+  const [legacyPassword, setLegacyPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [doneMsg, setDoneMsg] = useState("");
+
+  if (!open) return null;
+
+  const isHtml =
+    filePath.toLowerCase().endsWith(".html") ||
+    filePath.toLowerCase().endsWith(".htm");
+
+  const handlePick = async () => {
+    setError("");
+    setDoneMsg("");
+    const picked = await pickImportFile();
+    if (picked) setFilePath(picked);
+  };
+
+  const handleImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!filePath) return;
+    setError("");
+    setDoneMsg("");
+    setLoading(true);
+    try {
+      const res = await api.importLegacyFile(
+        filePath,
+        isHtml ? legacyPassword : undefined
+      );
+      await setUnlockedVault(res.vault);
+      setLegacyPassword("");
+      setDoneMsg(
+        `Перенесено: разделов — ${res.sectionsAdded}, записей — ${res.entriesAdded}.`
+      );
+      toast(`Импортировано записей: ${res.entriesAdded}`, "success");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Upload className="h-5 w-5 text-indigo-500" />
+            <h2 className="text-lg font-bold">Импорт из PK v2.7.6</h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <p className="mb-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Выберите <strong>Outfile.html</strong> (зашифрованный экспорт старого
+          «Хранителя паролей») или <strong>XML</strong>. Расшифровка выполняется
+          строго локально — старые файлы не изменяются.
+        </p>
+
+        <form onSubmit={handleImport} className="space-y-4">
+          <button
+            type="button"
+            onClick={() => void handlePick()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+          >
+            <FileText className="h-5 w-5" />
+            <span className="truncate">
+              {filePath ? filePath.split(/[\\/]/).pop() : "Выбрать файл Outfile.html или .xml"}
+            </span>
+          </button>
+
+          {filePath && isHtml && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                Мастер-пароль от старой базы (Outfile.html)
+              </label>
+              <input
+                type="password"
+                required
+                value={legacyPassword}
+                onChange={(e) => setLegacyPassword(e.target.value)}
+                placeholder="Введите пароль от старого PK.exe"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+              {error}
+            </div>
+          )}
+          {doneMsg && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {doneMsg}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-medium dark:border-slate-700"
+            >
+              Закрыть
+            </button>
+            <button
+              type="submit"
+              disabled={!filePath || loading}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+              Импортировать
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

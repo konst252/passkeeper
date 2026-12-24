@@ -1,0 +1,26 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Never commit vault data, backups or secrets!
+*.pkv
+*.dat
+*.bak
+*.jks
+*.keystore
+keystore.properties
+Outfile.html
+PKBackUp/

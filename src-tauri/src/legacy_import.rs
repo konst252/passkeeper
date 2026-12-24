@@ -1,0 +1,464 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chrono::Utc;
+use encoding_rs::WINDOWS_1251;
+use regex::Regex;
+use uuid::Uuid;
+
+use crate::models::{Entry, Section};
+
+fn rc4_bytes(data: &[u8], key: &[u8]) -> Vec<u8> {
+    if data.is_empty() || key.is_empty() {
+        return Vec::new();
+    }
+    let mut s = [0u8; 256];
+    for (i, item) in s.iter_mut().enumerate() {
+        *item = i as u8;
+    }
+    let mut j: usize = 0;
+    for i in 0..256 {
+        j = (j + s[i] as usize + key[i % key.len()] as usize) & 0xff;
+        s.swap(i, j);
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut i: usize = 0;
+    j = 0;
+    for &b in data {
+        i = (i + 1) & 0xff;
+        j = (j + s[i] as usize) & 0xff;
+        s.swap(i, j);
+        let k = s[(s[i] as usize + s[j] as usize) & 0xff];
+        out.push(b ^ k);
+    }
+    out
+}
+
+fn rc4_decrypt_base64_to_utf8(b64_text: &str, key_win1251: &[u8]) -> Result<String, String> {
+    let cleaned: String = b64_text.chars().filter(|c| !c.is_whitespace()).collect();
+    let cipher = B64
+        .decode(cleaned)
+        .map_err(|e| format!("Ошибка Base64 в Outfile.html: {e}"))?;
+    let plain_bytes = rc4_bytes(&cipher, key_win1251);
+    let (decoded, _, _) = WINDOWS_1251.decode(&plain_bytes);
+    Ok(decoded.into_owned())
+}
+
+fn pk_checksum(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .enumerate()
+        .map(|(idx, &b)| (b as u64) * ((idx as u64) + 1))
+        .sum()
+}
+
+fn strip_html_tags(input: &str) -> String {
+    let re_br = Regex::new(r"(?i)<br\s*/?>").unwrap();
+    let with_newlines = re_br.replace_all(input, "\n");
+    let re_tags = Regex::new(r"<[^>]*>").unwrap();
+    let stripped = re_tags.replace_all(&with_newlines, "");
+    html_escape::decode_html_entities(&stripped)
+        .replace('\u{00a0}', " ")
+        .trim()
+        .to_string()
+}
+
+/// Parses an encrypted Password Keeper v2.7.6 Outfile.html (Windows-1251 + Base64 + RC4).
+pub fn parse_pk_outfile_html(
+    raw_bytes: &[u8],
+    master_password: &str,
+) -> Result<(Vec<Section>, Vec<Entry>), String> {
+    if master_password.is_empty() {
+        return Err("Введите мастер-пароль от старой базы".into());
+    }
+
+    let (html, _, _) = WINDOWS_1251.decode(raw_bytes);
+    let (key_cow, _, _) = WINDOWS_1251.encode(master_password);
+    let key_bytes = key_cow.as_ref();
+
+    // 1. Verify checksum using PK 2.7.6 chkp() formula
+    let re_chk = Regex::new(r"return\s+c\s*==\s*(\d+)\s*;").unwrap();
+    let re_p = Regex::new(r#"p\s*=\s*['"]([^'"]+)['"]"#).unwrap();
+    let re_r = Regex::new(r"r\s*=\s*(\d+)\s*;").unwrap();
+
+    let expected_chk: u64 = re_chk
+        .captures(&html)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse().ok())
+        .ok_or_else(|| "Файл не похож на Outfile.html из Хранителя паролей v2.7.6".to_string())?;
+
+    let p_b64 = re_p
+        .captures(&html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
+        .ok_or_else(|| "Не найдена проверочная строка в Outfile.html".to_string())?;
+
+    let p_cipher = B64
+        .decode(p_b64)
+        .map_err(|_| "Повреждённая контрольная строка в Outfile.html".to_string())?;
+    let p_plain = rc4_bytes(&p_cipher, key_bytes);
+    if pk_checksum(&p_plain) != expected_chk {
+        return Err("Неверный мастер-пароль от старой базы Outfile.html".into());
+    }
+
+    let section_count: usize = re_r
+        .captures(&html)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0);
+
+    let now = Utc::now().timestamp_millis();
+    let mut sections = Vec::new();
+    let mut entries = Vec::new();
+
+    for idx in 0..section_count {
+        let r_pat = format!(r#"id\s*=\s*['"]r{idx}['"][^>]*title\s*=\s*['"]([^'"]*)['"]"#);
+        let t_pat = format!(r#"id\s*=\s*['"]t{idx}['"][^>]*title\s*=\s*['"]([^'"]*)['"]"#);
+        let re_rn = Regex::new(&r_pat).unwrap();
+        let re_tn = Regex::new(&t_pat).unwrap();
+
+        let sec_name_raw = re_rn
+            .captures(&html)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
+            .unwrap_or("");
+        let sec_body_raw = re_tn
+            .captures(&html)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
+            .unwrap_or("");
+
+        let sec_name = if sec_name_raw.is_empty() {
+            format!("Раздел {}", idx + 1)
+        } else {
+            strip_html_tags(&rc4_decrypt_base64_to_utf8(sec_name_raw, key_bytes)?)
+        };
+
+        let sec_id = Uuid::new_v4().to_string();
+        sections.push(Section {
+            id: sec_id.clone(),
+            name: if sec_name.is_empty() {
+                format!("Раздел {}", idx + 1)
+            } else {
+                sec_name
+            },
+            sort_order: idx as i32,
+            updated_at: now,
+            deleted_at: None,
+        });
+
+        if !sec_body_raw.is_empty() {
+            let body_html = rc4_decrypt_base64_to_utf8(sec_body_raw, key_bytes)?;
+            let parsed = parse_section_html(&body_html, &sec_id, now);
+            entries.extend(parsed);
+        }
+    }
+
+    Ok((sections, entries))
+}
+
+fn parse_section_html(html: &str, section_id: &str, now: i64) -> Vec<Entry> {
+    let re_tr = Regex::new(r"(?is)<tr[^>]*>(.*?)</tr>").unwrap();
+    let re_td = Regex::new(r"(?is)<td[^>]*>(.*?)</td>").unwrap();
+
+    let mut entries = Vec::new();
+    let mut current: Option<Entry> = None;
+
+    let flush = |cur: &mut Option<Entry>, list: &mut Vec<Entry>| {
+        if let Some(e) = cur.take() {
+            if !e.title.is_empty()
+                || !e.login.is_empty()
+                || !e.password.is_empty()
+                || !e.url.is_empty()
+                || !e.email.is_empty()
+                || !e.notes.is_empty()
+            {
+                list.push(e);
+            }
+        }
+    };
+
+    let new_entry = |title: String, order: i32| Entry {
+        id: Uuid::new_v4().to_string(),
+        section_id: section_id.to_string(),
+        title,
+        login: String::new(),
+        password: String::new(),
+        url: String::new(),
+        email: String::new(),
+        notes: String::new(),
+        favorite: false,
+        tags: Vec::new(),
+        sort_order: order,
+        history: Vec::new(),
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    };
+
+    let rows: Vec<String> = re_tr
+        .captures_iter(html)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+        .collect();
+
+    if rows.is_empty() {
+        // Fallback: split by <hr> or treat whole body as lines
+        let re_hr = Regex::new(r"(?i)<hr[^>]*>").unwrap();
+        for (i, chunk) in re_hr.split(html).enumerate() {
+            let text = strip_html_tags(chunk);
+            if !text.is_empty() {
+                let mut e = new_entry(
+                    text.lines().next().unwrap_or("Запись").trim().to_string(),
+                    i as i32,
+                );
+                apply_labeled_lines(&mut e, &text);
+                entries.push(e);
+            }
+        }
+        return entries;
+    }
+
+    for row in rows {
+        let cells: Vec<String> = re_td
+            .captures_iter(&row)
+            .filter_map(|c| c.get(1).map(|m| strip_html_tags(m.as_str())))
+            .collect();
+
+        if cells.is_empty() {
+            continue;
+        }
+
+        if cells.len() >= 2 {
+            let label = cells[0].to_lowercase().trim_end_matches(':').trim().to_string();
+            let value = cells[1].trim().to_string();
+
+            if label.is_empty() && value.is_empty() {
+                continue;
+            }
+
+            if matches!(label.as_str(), "аккаунт" | "account" | "название" | "имя") {
+                flush(&mut current, &mut entries);
+                current = Some(new_entry(value, entries.len() as i32));
+                continue;
+            }
+
+            if current.is_none() {
+                current = Some(new_entry(
+                    if !value.is_empty() {
+                        value.clone()
+                    } else {
+                        "Без названия".into()
+                    },
+                    entries.len() as i32,
+                ));
+            }
+            let e = current.as_mut().unwrap();
+            match label.as_str() {
+                "логин" | "login" | "пользователь" | "user" | "username" => e.login = value,
+                "пароль" | "password" | "pass" => e.password = value,
+                "web" | "сайт" | "url" | "адрес" | "www" => e.url = value,
+                "e-mail" | "email" | "почта" | "mail" => e.email = value,
+                "комментарий" | "коммент" | "comment" | "примечание" | "notes" => {
+                    append_note(&mut e.notes, &value)
+                }
+                _ => {
+                    let line = format!("{}: {}", cells[0].trim(), value);
+                    append_note(&mut e.notes, &line);
+                }
+            }
+        } else {
+            let text = cells[0].trim().to_string();
+            if text.is_empty() {
+                continue;
+            }
+            // In PK 2.7.6, sometimes the account header is a single colspan cell
+            if !text.contains(':') {
+                flush(&mut current, &mut entries);
+                current = Some(new_entry(text, entries.len() as i32));
+            } else {
+                if current.is_none() {
+                    current = Some(new_entry("Запись".into(), entries.len() as i32));
+                }
+                if let Some(e) = current.as_mut() {
+                    apply_labeled_lines(e, &text);
+                }
+            }
+        }
+    }
+
+    flush(&mut current, &mut entries);
+    entries
+}
+
+fn apply_labeled_lines(e: &mut Entry, text: &str) {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let label = k.trim().to_lowercase();
+            let val = v.trim().to_string();
+            match label.as_str() {
+                "аккаунт" | "account" => e.title = val,
+                "логин" | "login" => e.login = val,
+                "пароль" | "password" => e.password = val,
+                "web" | "url" | "сайт" => e.url = val,
+                "e-mail" | "email" | "почта" => e.email = val,
+                "комментарий" | "comment" | "примечание" => append_note(&mut e.notes, &val),
+                _ => append_note(&mut e.notes, trimmed),
+            }
+        } else if trimmed != e.title {
+            append_note(&mut e.notes, trimmed);
+        }
+    }
+}
+
+fn append_note(notes: &mut String, extra: &str) {
+    if extra.is_empty() {
+        return;
+    }
+    if !notes.is_empty() {
+        notes.push('\n');
+    }
+    notes.push_str(extra);
+}
+
+/// Parses plain XML export produced by Password Keeper v2.7.6.
+pub fn parse_pk_xml(xml_bytes: &[u8]) -> Result<(Vec<Section>, Vec<Entry>), String> {
+    let text = if xml_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        String::from_utf8_lossy(&xml_bytes[3..]).into_owned()
+    } else if std::str::from_utf8(xml_bytes).is_ok() {
+        String::from_utf8_lossy(xml_bytes).into_owned()
+    } else {
+        let (decoded, _, _) = WINDOWS_1251.decode(xml_bytes);
+        decoded.into_owned()
+    };
+
+    let now = Utc::now().timestamp_millis();
+    let re_section = Regex::new(r#"(?is)<(?:section|razdel|group)[^>]*?(?:name|title)\s*=\s*['"]([^'"]*)['"][^>]*>(.*?)</(?:section|razdel|group)>"#).unwrap();
+    let re_item = Regex::new(r#"(?is)<(?:account|entry|item|record)[^>]*>(.*?)</(?:account|entry|item|record)>"#).unwrap();
+
+    let extract_tag = |block: &str, names: &[&str]| -> String {
+        for n in names {
+            let pat = format!(r"(?is)<{n}[^>]*>(.*?)</{n}>");
+            if let Ok(re) = Regex::new(&pat) {
+                if let Some(cap) = re.captures(block).and_then(|c| c.get(1)) {
+                    return html_escape::decode_html_entities(cap.as_str())
+                        .trim()
+                        .to_string();
+                }
+            }
+        }
+        String::new()
+    };
+
+    let mut sections = Vec::new();
+    let mut entries = Vec::new();
+
+    for (s_idx, cap) in re_section.captures_iter(&text).enumerate() {
+        let s_name = html_escape::decode_html_entities(cap.get(1).map(|m| m.as_str()).unwrap_or(""))
+            .trim()
+            .to_string();
+        let body = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+        let sec_id = Uuid::new_v4().to_string();
+        sections.push(Section {
+            id: sec_id.clone(),
+            name: if s_name.is_empty() {
+                format!("Раздел {}", s_idx + 1)
+            } else {
+                s_name
+            },
+            sort_order: s_idx as i32,
+            updated_at: now,
+            deleted_at: None,
+        });
+
+        for item_cap in re_item.captures_iter(body) {
+            let block = item_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            let title = extract_tag(block, &["name", "title", "account"]);
+            let login = extract_tag(block, &["login", "user", "username"]);
+            let password = extract_tag(block, &["password", "pass"]);
+            let url = extract_tag(block, &["web", "url", "site", "www"]);
+            let email = extract_tag(block, &["email", "e-mail", "mail"]);
+            let notes = extract_tag(block, &["comment", "notes", "note", "desc"]);
+            if title.is_empty() && login.is_empty() && password.is_empty() {
+                continue;
+            }
+            entries.push(Entry {
+                id: Uuid::new_v4().to_string(),
+                section_id: sec_id.clone(),
+                title: if title.is_empty() { "Без названия".into() } else { title },
+                login,
+                password,
+                url,
+                email,
+                notes,
+                favorite: false,
+                tags: Vec::new(),
+                sort_order: entries.len() as i32,
+                history: Vec::new(),
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+            });
+        }
+    }
+
+    if sections.is_empty() && entries.is_empty() {
+        return Err("Не удалось распознать разделы или записи в XML-файле".into());
+    }
+
+    Ok((sections, entries))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rc4_enc_b64(text_utf8: &str, pass: &str) -> String {
+        let (t_bytes, _, _) = WINDOWS_1251.encode(text_utf8);
+        let (k_bytes, _, _) = WINDOWS_1251.encode(pass);
+        B64.encode(rc4_bytes(&t_bytes, &k_bytes))
+    }
+
+    #[test]
+    fn imports_synthetic_pk_outfile_html() {
+        let pass = "secret123";
+        let check_str = "CHECK_PK_276";
+        let (chk_bytes, _, _) = WINDOWS_1251.encode(check_str);
+        let chk = pk_checksum(&chk_bytes);
+
+        let p_b64 = rc4_enc_b64(check_str, pass);
+        let r0_b64 = rc4_enc_b64("Форумы", pass);
+        let table_html = "<table>\
+            <tr><td>Аккаунт</td><td>Тестовый форум</td></tr>\
+            <tr><td>Логин</td><td>ivan71</td></tr>\
+            <tr><td>Пароль</td><td>Qwerty!23</td></tr>\
+            <tr><td>Web</td><td>https://forum.example.ru</td></tr>\
+            <tr><td>E-mail</td><td>ivan@example.ru</td></tr>\
+            <tr><td>Комментарий</td><td>Важная заметка</td></tr>\
+            </table>";
+        let t0_b64 = rc4_enc_b64(table_html, pass);
+
+        let html = format!(
+            "<html><head></head><body>\
+            <div id='r0' title=\"{r0_b64}\"></div>\
+            <div id='t0' title=\"{t0_b64}\"></div>\
+            <script>function chkp(){{var c=0;return c=={chk};}}r=1;p='{p_b64}';</script>\
+            </body></html>"
+        );
+        let (raw, _, _) = WINDOWS_1251.encode(&html);
+
+        let (sections, entries) = parse_pk_outfile_html(&raw, pass).expect("parse ok");
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].name, "Форумы");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title, "Тестовый форум");
+        assert_eq!(entries[0].login, "ivan71");
+        assert_eq!(entries[0].password, "Qwerty!23");
+        assert_eq!(entries[0].url, "https://forum.example.ru");
+        assert_eq!(entries[0].email, "ivan@example.ru");
+        assert_eq!(entries[0].notes, "Важная заметка");
+
+        assert!(parse_pk_outfile_html(&raw, "wrong").is_err());
+    }
+}
