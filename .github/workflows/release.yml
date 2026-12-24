@@ -11,56 +11,13 @@ permissions:
 
 jobs:
   # ------------------------------------------------------------------
-  # 1. Generate all Windows & Android icons from app-icon.svg
-  # ------------------------------------------------------------------
-  prepare-icons:
-    name: Prepare Icons & Run Frontend Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install rsvg-convert
-        run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
-
-      - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Run frontend unit tests & TypeScript build
-        run: |
-          npm test
-          npm run build
-
-      - name: Generate Tauri icons
-        run: |
-          rsvg-convert -w 1024 -h 1024 app-icon.svg -o app-icon.png
-          npx tauri icon app-icon.png
-
-      - name: Upload generated icons
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-icons
-          path: src-tauri/icons/
-
-  # ------------------------------------------------------------------
-  # 2. Build Windows NSIS installer (.exe) + run Rust unit tests
+  # 1. Build Windows NSIS installer (.exe) + run frontend & Rust tests
   # ------------------------------------------------------------------
   build-windows:
     name: Build Windows (NSIS .exe)
-    needs: prepare-icons
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Download generated icons
-        uses: actions/download-artifact@v4
-        with:
-          name: tauri-icons
-          path: src-tauri/icons
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -78,6 +35,14 @@ jobs:
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Run frontend tests & build
+        run: |
+          npm test
+          npm run build
+
+      - name: Generate Tauri icons from SVG
+        run: npx tauri icon app-icon.svg
+
       - name: Run Rust unit tests (crypto, merge, legacy import)
         working-directory: src-tauri
         run: cargo test --release
@@ -85,20 +50,14 @@ jobs:
       - name: Build Windows NSIS installer
         run: npx tauri build --bundles nsis
 
-      - name: Collect installer artifact
+      - name: Collect installer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-win | Out-Null
           Copy-Item "src-tauri/target/release/bundle/nsis/*setup.exe" -Destination "release-win/" -Force
           Get-ChildItem release-win
 
-      - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: passkeeper-windows-setup
-          path: release-win/*.exe
-
-      - name: Attach Windows installer to GitHub Release
+      - name: Publish Windows installer to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
@@ -108,20 +67,13 @@ jobs:
           files: release-win/*.exe
 
   # ------------------------------------------------------------------
-  # 3. Build Android APK
+  # 2. Build Android APK
   # ------------------------------------------------------------------
   build-android:
     name: Build Android (.apk)
-    needs: prepare-icons
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Download generated icons
-        uses: actions/download-artifact@v4
-        with:
-          name: tauri-icons
-          path: src-tauri/icons
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -137,7 +89,7 @@ jobs:
       - name: Install Rust stable & Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Rust cargo cache
         uses: Swatinem/rust-cache@v2
@@ -158,8 +110,14 @@ jobs:
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Generate Tauri icons from SVG
+        run: npx tauri icon app-icon.svg
+
       - name: Initialize Android project (Tauri v2)
         run: npx tauri android init --ci
+
+      - name: Regenerate Android launcher icons
+        run: npx tauri icon app-icon.svg
 
       - name: Ensure Android permissions (Internet + Biometric)
         run: |
@@ -172,22 +130,15 @@ jobs:
           fi
 
       - name: Build Android APK
-        run: |
-          npx tauri android build --apk --debug --target aarch64 --target armv7
+        run: npx tauri android build --apk --debug --target aarch64 --target armv7
 
-      - name: Collect APK artifact
+      - name: Collect APK
         run: |
           mkdir -p release-android
           find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec cp {} release-android/ \;
           ls -la release-android
 
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: passkeeper-android-apk
-          path: release-android/*.apk
-
-      - name: Attach Android APK to GitHub Release
+      - name: Publish Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
