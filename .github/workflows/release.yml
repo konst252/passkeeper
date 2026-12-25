@@ -164,7 +164,15 @@ jobs:
                           keyPassword = props.getProperty("password")
                           storeFile = file(props.getProperty("storeFile"))
                           storePassword = props.getProperty("password")
+                          enableV1Signing = true
+                          enableV2Signing = true
+                          enableV3Signing = true
                       }
+                  }
+              }
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = false
                   }
               }
           '''
@@ -187,7 +195,7 @@ jobs:
       - name: Build Android Release APK (arm64-v8a)
         run: npx tauri android build --apk --split-per-abi --target aarch64
 
-      - name: Collect APK
+      - name: Collect & Verify APK (signature + 16 KB alignment)
         run: |
           mkdir -p release-android
           find src-tauri/gen/android/app/build/outputs/apk/universal src-tauri/gen/android/app/build/outputs/apk/arm64 -name "*release*.apk" 2>/dev/null -exec cp {} release-android/ \; || true
@@ -195,6 +203,13 @@ jobs:
             find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec cp {} release-android/ \;
           fi
           ls -lh release-android
+          APK=$(ls release-android/*.apk | head -n 1)
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK" | tail -n 15
+          mkdir -p /tmp/apkcheck && unzip -oq "$APK" "lib/arm64-v8a/*.so" -d /tmp/apkcheck
+          "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -l /tmp/apkcheck/lib/arm64-v8a/*.so | grep -E "LOAD|Align" | head -n 12
 
       - name: Publish Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
