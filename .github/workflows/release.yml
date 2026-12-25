@@ -86,10 +86,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Rust stable & Android targets
+      - name: Install Rust stable & Android target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
 
       - name: Rust cargo cache
         uses: Swatinem/rust-cache@v2
@@ -129,14 +129,72 @@ jobs:
             sed -i 's|<application|<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <application|' "$MANIFEST"
           fi
 
-      - name: Build Android APK
-        run: npx tauri android build --apk --debug --target aarch64 --target armv7
+      - name: Configure Android Release Signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          KEY_ALIAS_CLEAN=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')
+          KEYSTORE_PW_CLEAN=$(printf '%s' "$KEYSTORE_PW" | tr -d '\r\n')
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/passkeeper-release.jks"
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          keyAlias=${KEY_ALIAS_CLEAN}
+          password=${KEYSTORE_PW_CLEAN}
+          storeFile=${RUNNER_TEMP}/passkeeper-release.jks
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("src-tauri/gen/android/app/build.gradle.kts")
+          src = p.read_text(encoding="utf-8")
+
+          if "java.util.Properties" not in src:
+              src = "import java.util.Properties\n" + src
+
+          signing_block = '''    signingConfigs {
+                  create("release") {
+                      val propsFile = rootProject.file("keystore.properties")
+                      if (propsFile.exists()) {
+                          val props = Properties()
+                          propsFile.inputStream().use { props.load(it) }
+                          keyAlias = props.getProperty("keyAlias")
+                          keyPassword = props.getProperty("password")
+                          storeFile = file(props.getProperty("storeFile"))
+                          storePassword = props.getProperty("password")
+                      }
+                  }
+              }
+          '''
+
+          if 'create("release")' not in src:
+              src = re.sub(r'(android\s*\{)', r'\1\n' + signing_block, src, count=1)
+
+          if 'signingConfigs.getByName("release")' not in src:
+              src = re.sub(
+                  r'(getByName\("release"\)\s*\{)',
+                  r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                  src,
+                  count=1,
+              )
+
+          p.write_text(src, encoding="utf-8")
+          print("Patched build.gradle.kts signingConfig successfully")
+          PY
+
+      - name: Build Android Release APK (arm64-v8a)
+        run: npx tauri android build --apk --split-per-abi --target aarch64
 
       - name: Collect APK
         run: |
           mkdir -p release-android
-          find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec cp {} release-android/ \;
-          ls -la release-android
+          find src-tauri/gen/android/app/build/outputs/apk/universal src-tauri/gen/android/app/build/outputs/apk/arm64 -name "*release*.apk" 2>/dev/null -exec cp {} release-android/ \; || true
+          if [ -z "$(ls -A release-android)" ]; then
+            find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec cp {} release-android/ \;
+          fi
+          ls -lh release-android
 
       - name: Publish Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
