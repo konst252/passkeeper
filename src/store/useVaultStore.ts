@@ -28,6 +28,7 @@ interface VaultStore {
   specialFilter: SpecialFilter;
   selectedEntryId: string | null;
   searchQuery: string;
+  pendingNewPasswords: Record<string, string>;
   syncState: SyncStateKind;
   syncMessage: string;
   toasts: ToastMessage[];
@@ -42,6 +43,9 @@ interface VaultStore {
   setSpecialFilter: (f: SpecialFilter) => void;
   setSelectedEntry: (id: string | null) => void;
   setSearchQuery: (q: string) => void;
+  setPendingNewPassword: (entryId: string, pw: string | null) => void;
+  applyPasswordChange: (entryId: string, newPassword: string) => Promise<void>;
+  restorePasswordFromHistory: (entryId: string, oldPassword: string) => Promise<void>;
   toast: (text: string, kind?: "info" | "success" | "error") => void;
   dismissToast: (id: number) => void;
   copyWithTimer: (text: string, label: string, isSecret?: boolean) => Promise<void>;
@@ -54,7 +58,7 @@ interface VaultStore {
   deleteSection: (id: string) => Promise<void>;
 
   addEntry: (sectionId?: string) => Promise<Entry | null>;
-  updateEntry: (entry: Entry) => Promise<void>;
+  updateEntry: (entry: Entry, recordHistory?: boolean) => Promise<void>;
   deleteEntry: (id: string) => Promise<void>;
   moveEntry: (id: string, targetSectionId: string) => Promise<void>;
 }
@@ -79,6 +83,7 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
   specialFilter: "all",
   selectedEntryId: null,
   searchQuery: "",
+  pendingNewPasswords: {},
   syncState: "disabled",
   syncMessage: "",
   toasts: [],
@@ -149,6 +154,7 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
       vault: null,
       selectedEntryId: null,
       searchQuery: "",
+      pendingNewPasswords: {},
     });
     await get().refreshStatus();
   },
@@ -167,6 +173,51 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
 
   setSelectedEntry: (id) => set({ selectedEntryId: id }),
   setSearchQuery: (q) => set({ searchQuery: q }),
+
+  setPendingNewPassword: (entryId, pw) =>
+    set((s) => {
+      const next = { ...s.pendingNewPasswords };
+      if (pw === null) {
+        delete next[entryId];
+      } else {
+        next[entryId] = pw;
+      }
+      return { pendingNewPasswords: next };
+    }),
+
+  applyPasswordChange: async (entryId, newPassword) => {
+    const v = get().vault;
+    if (!v) return;
+    const old = v.entries.find((e) => e.id === entryId);
+    if (!old) return;
+    const now = Date.now();
+    let history = old.history ?? [];
+    if (old.password && old.password !== newPassword) {
+      history = [
+        { password: old.password, changedAt: old.updatedAt || now },
+        ...history.filter((h) => h.password !== old.password),
+      ].slice(0, 20);
+    }
+    const updated: Entry = {
+      ...old,
+      password: newPassword,
+      history,
+      updatedAt: now,
+    };
+    const nextPending = { ...get().pendingNewPasswords };
+    delete nextPending[entryId];
+    set({ pendingNewPasswords: nextPending });
+    await get().persistVault({
+      ...v,
+      updatedAt: now,
+      entries: v.entries.map((e) => (e.id === entryId ? updated : e)),
+    });
+    get().toast("Новый пароль применён, старый сохранён в историю", "success");
+  },
+
+  restorePasswordFromHistory: async (entryId, oldPassword) => {
+    await get().applyPasswordChange(entryId, oldPassword);
+  },
 
   toast: (text, kind = "info") => {
     const id = toastSeq++;
@@ -340,13 +391,13 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
     return entry;
   },
 
-  updateEntry: async (entry) => {
+  updateEntry: async (entry, recordHistory = false) => {
     const v = get().vault;
     if (!v) return;
     const now = Date.now();
     const old = v.entries.find((e) => e.id === entry.id);
     let history = entry.history ?? [];
-    if (old && old.password && old.password !== entry.password) {
+    if (recordHistory && old && old.password && old.password !== entry.password) {
       history = [
         { password: old.password, changedAt: old.updatedAt },
         ...history.filter((h) => h.password !== old.password),

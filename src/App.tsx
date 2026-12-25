@@ -22,6 +22,8 @@ import {
   X,
   Shield,
   Repeat,
+  RefreshCw,
+  RotateCcw,
 } from "lucide-react";
 import { useVaultStore } from "./store/useVaultStore";
 import { LockScreen } from "./components/LockScreen";
@@ -43,6 +45,7 @@ export default function App() {
     specialFilter,
     selectedEntryId,
     searchQuery,
+    pendingNewPasswords,
     toasts,
     init,
     lock,
@@ -51,6 +54,9 @@ export default function App() {
     setSpecialFilter,
     setSelectedEntry,
     setSearchQuery,
+    setPendingNewPassword,
+    applyPasswordChange,
+    restorePasswordFromHistory,
     copyWithTimer,
     dismissToast,
     addSection,
@@ -63,7 +69,7 @@ export default function App() {
   } = useVaultStore();
 
   const [genOpen, setGenOpen] = useState(false);
-  const [genApplyMode, setGenApplyMode] = useState(false);
+  const [genTarget, setGenTarget] = useState<"none" | "field" | "pending">("none");
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -153,7 +159,7 @@ export default function App() {
         void addEntry();
       } else if (k === "g") {
         e.preventDefault();
-        setGenApplyMode(false);
+        setGenTarget("none");
         setGenOpen(true);
       } else if (k === "l") {
         e.preventDefault();
@@ -230,7 +236,14 @@ export default function App() {
       if (activeSectionId) return e.sectionId === activeSectionId;
       return true;
     });
-  }, [activeEntriesAll, searchQuery, specialFilter, activeSectionId, sections, passwordCounts]);
+  }, [
+    activeEntriesAll,
+    searchQuery,
+    specialFilter,
+    activeSectionId,
+    sections,
+    passwordCounts,
+  ]);
 
   const selectedEntry = useMemo(
     () => activeEntriesAll.find((e) => e.id === selectedEntryId) ?? null,
@@ -244,10 +257,15 @@ export default function App() {
 
   const commitDraft = async (next: Entry) => {
     setDraft(next);
-    await updateEntry(next);
+    await updateEntry(next, false);
   };
 
-  const quickCopy = async (field: string, value: string, label: string, secret = false) => {
+  const quickCopy = async (
+    field: string,
+    value: string,
+    label: string,
+    secret = false
+  ) => {
     if (!value) return;
     await copyWithTimer(value, label, secret);
     setCopiedField(field);
@@ -285,90 +303,118 @@ export default function App() {
   }
 
   const strength = draft ? evaluatePassword(draft.password) : null;
+  const hasPendingChange =
+    draft !== null && Object.prototype.hasOwnProperty.call(pendingNewPasswords, draft.id);
+  const pendingPw = draft && hasPendingChange ? pendingNewPasswords[draft.id] : "";
+  const pendingStrength = hasPendingChange ? evaluatePassword(pendingPw) : null;
 
   return (
     <div className="safe-top safe-bottom flex h-full w-full flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-3.5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 text-white shadow-sm">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-cyan-500 text-white shadow-sm">
             <Shield className="h-4 w-4" />
           </div>
-          <span className="hidden text-base font-bold tracking-tight sm:inline">
+          <span className="text-sm font-bold tracking-tight sm:text-base">
             PassKeeper
           </span>
         </div>
 
-        <div className="relative mx-1 max-w-md flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        {/* Desktop search inside header */}
+        <div className="relative mx-2 hidden max-w-md flex-1 md:block">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
             ref={searchRef}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Поиск по всем паролям..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-100/80 py-1.5 pl-9 pr-8 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800 dark:focus:bg-slate-950"
+            className="w-full rounded-lg border border-slate-200 bg-slate-100/80 py-1.5 pl-8 pr-7 text-xs outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800 dark:focus:bg-slate-950"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <SyncBadge onOpenSettings={() => setSettingsOpen(true)} />
           <button
             onClick={() => {
-              setGenApplyMode(false);
+              setGenTarget("none");
               setGenOpen(true);
             }}
             title="Генератор паролей (Ctrl+G)"
-            className="rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Wand2 className="h-4 w-4" />
           </button>
           <button
             onClick={() => setImportOpen(true)}
             title="Импорт из PK v2.7.6"
-            className="hidden rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 sm:flex dark:text-slate-300 dark:hover:bg-slate-800"
+            className="hidden rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 sm:flex dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Upload className="h-4 w-4" />
           </button>
           <button
             onClick={() => setSettingsOpen(true)}
             title="Настройки"
-            className="rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Settings className="h-4 w-4" />
           </button>
           <button
             onClick={() => void lock()}
             title="Заблокировать (Ctrl+L)"
-            className="rounded-xl p-2 text-slate-600 transition hover:bg-red-50 hover:text-red-600 dark:text-slate-300 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-red-50 hover:text-red-600 dark:text-slate-300 dark:hover:bg-red-500/10 dark:hover:text-red-400"
           >
             <Lock className="h-4 w-4" />
           </button>
         </div>
       </header>
 
+      {/* Mobile full-width search row (only when list is visible) */}
+      {!selectedEntry && (
+        <div className="shrink-0 border-b border-slate-200 bg-white px-2.5 py-2 md:hidden dark:border-slate-800 dark:bg-slate-900">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Поиск по всем паролям..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-100/80 py-1.5 pl-8 pr-8 text-sm outline-none transition focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:focus:bg-slate-950"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Desktop Sidebar: Sections */}
         <aside className="hidden w-48 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 md:flex dark:border-slate-800 dark:bg-slate-900/40">
-          <div className="space-y-0.5 p-2.5">
+          <div className="space-y-0.5 p-2">
             <SidebarItem
               active={specialFilter === "all" && activeSectionId === null}
-              icon={<Shield className="h-4 w-4" />}
+              icon={<Shield className="h-3.5 w-3.5" />}
               label="Все записи"
               count={activeEntriesAll.length}
               onClick={() => setSpecialFilter("all")}
             />
             <SidebarItem
               active={specialFilter === "favorites"}
-              icon={<Star className="h-4 w-4 text-amber-500" />}
+              icon={<Star className="h-3.5 w-3.5 text-amber-500" />}
               label="Избранное"
               count={favoritesCount}
               onClick={() => setSpecialFilter("favorites")}
@@ -376,7 +422,7 @@ export default function App() {
             {weakCount > 0 && (
               <SidebarItem
                 active={specialFilter === "weak"}
-                icon={<AlertTriangle className="h-4 w-4 text-red-500" />}
+                icon={<AlertTriangle className="h-3.5 w-3.5 text-red-500" />}
                 label="Слабые пароли"
                 count={weakCount}
                 onClick={() => setSpecialFilter("weak")}
@@ -385,7 +431,7 @@ export default function App() {
             {reusedCount > 0 && (
               <SidebarItem
                 active={specialFilter === "reused"}
-                icon={<Repeat className="h-4 w-4 text-orange-500" />}
+                icon={<Repeat className="h-3.5 w-3.5 text-orange-500" />}
                 label="Повторяющиеся"
                 count={reusedCount}
                 onClick={() => setSpecialFilter("reused")}
@@ -393,8 +439,8 @@ export default function App() {
             )}
           </div>
 
-          <div className="mt-1 flex items-center justify-between px-4 py-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="mt-1 flex items-center justify-between px-3 py-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Разделы
             </span>
             <button
@@ -404,20 +450,22 @@ export default function App() {
                 setNewSectionModal(true);
               }}
               title="Новый раздел"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-indigo-600 dark:hover:bg-slate-800"
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-indigo-600 dark:hover:bg-slate-800"
             >
-              <FolderPlus className="h-4 w-4" />
+              <FolderPlus className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4">
+          <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
             {sections.map((s) => {
-              const count = activeEntriesAll.filter((e) => e.sectionId === s.id).length;
+              const count = activeEntriesAll.filter(
+                (e) => e.sectionId === s.id
+              ).length;
               const active = activeSectionId === s.id && !searchQuery;
               return (
                 <div
                   key={s.id}
-                  className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-sm transition ${
+                  className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-[13px] transition ${
                     active
                       ? "bg-indigo-600 text-white shadow-sm"
                       : "text-slate-700 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -425,10 +473,10 @@ export default function App() {
                 >
                   <button
                     onClick={() => setActiveSection(s.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
                     <Folder
-                      className={`h-4 w-4 shrink-0 ${
+                      className={`h-3.5 w-3.5 shrink-0 ${
                         active ? "text-indigo-200" : "text-slate-400"
                       }`}
                     />
@@ -436,7 +484,7 @@ export default function App() {
                   </button>
                   <div className="ml-1 flex items-center gap-0.5">
                     <span
-                      className={`text-xs group-hover:hidden ${
+                      className={`text-[11px] group-hover:hidden ${
                         active ? "text-indigo-100" : "text-slate-400"
                       }`}
                     >
@@ -451,7 +499,7 @@ export default function App() {
                       title="Переименовать"
                       className="hidden rounded p-0.5 hover:bg-black/10 group-hover:inline-flex"
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
+                      <Edit3 className="h-3 w-3" />
                     </button>
                     {sections.length > 1 && (
                       <button
@@ -467,7 +515,7 @@ export default function App() {
                         title="Удалить раздел"
                         className="hidden rounded p-0.5 hover:bg-red-500/20 group-hover:inline-flex"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3 w-3" />
                       </button>
                     )}
                   </div>
@@ -477,17 +525,17 @@ export default function App() {
           </div>
         </aside>
 
-        {/* Entry List Column (full-width on mobile when nothing selected) */}
+        {/* Entry List Column */}
         <section
           className={`${
             selectedEntry ? "hidden md:flex" : "flex"
-          } w-full flex-col border-r border-slate-200 bg-white md:w-72 md:shrink-0 dark:border-slate-800 dark:bg-slate-900/80`}
+          } w-full flex-col border-r border-slate-200 bg-white md:w-68 md:shrink-0 dark:border-slate-800 dark:bg-slate-900/80`}
         >
           {/* Mobile horizontal section pills */}
-          <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 px-3 py-2 md:hidden dark:border-slate-800">
+          <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-2.5 py-1.5 md:hidden dark:border-slate-800">
             <button
               onClick={() => setSpecialFilter("all")}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 specialFilter === "all" && activeSectionId === null
                   ? "bg-indigo-600 text-white"
                   : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
@@ -497,7 +545,7 @@ export default function App() {
             </button>
             <button
               onClick={() => setSpecialFilter("favorites")}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 specialFilter === "favorites"
                   ? "bg-amber-500 text-white"
                   : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
@@ -509,7 +557,7 @@ export default function App() {
               <button
                 key={s.id}
                 onClick={() => setActiveSection(s.id)}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                   activeSectionId === s.id
                     ? "bg-indigo-600 text-white"
                     : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
@@ -520,8 +568,8 @@ export default function App() {
             ))}
           </div>
 
-          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5 dark:border-slate-800/80">
-            <span className="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 dark:border-slate-800/80">
+            <span className="truncate text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               {searchQuery
                 ? `Найдено: ${filteredEntries.length}`
                 : activeSectionId
@@ -536,24 +584,24 @@ export default function App() {
             </span>
             <button
               onClick={() => void addEntry()}
-              className="flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+              className="flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition hover:bg-indigo-500"
             >
               <Plus className="h-3.5 w-3.5" />
               Добавить
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2">
+          <div className="flex-1 overflow-y-auto p-1.5">
             {filteredEntries.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center p-6 text-center text-slate-400">
                 <Shield className="mb-2 h-8 w-8 opacity-40" />
                 <p className="text-sm font-medium">Записей пока нет</p>
                 <p className="mt-1 text-xs">
-                  Нажмите «Добавить» или импортируйте Outfile.html
+                  Нажмите «Добавить» или импортируйте Outfile.xml
                 </p>
               </div>
             ) : (
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {filteredEntries.map((entry) => {
                   const isSel = entry.id === selectedEntryId;
                   const isWeak =
@@ -562,28 +610,28 @@ export default function App() {
                     <div
                       key={entry.id}
                       onClick={() => setSelectedEntry(entry.id)}
-                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 transition ${
                         isSel
                           ? "border-indigo-500/40 bg-indigo-50/80 dark:border-indigo-500/40 dark:bg-indigo-500/15"
                           : "border-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold">
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <div className="flex items-center gap-1">
+                          <span className="truncate text-[13px] font-semibold">
                             {entry.title || "Без названия"}
                           </span>
                           {entry.favorite && (
-                            <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
+                            <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
                           )}
                           {isWeak && (
                             <AlertTriangle
-                              className="h-3.5 w-3.5 shrink-0 text-red-500"
+                              className="h-3 w-3 shrink-0 text-red-500"
                               aria-label="Слабый пароль"
                             />
                           )}
                         </div>
-                        <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                           {entry.login || entry.email || entry.url || "—"}
                         </div>
                       </div>
@@ -598,12 +646,12 @@ export default function App() {
                           );
                         }}
                         title="Быстро скопировать пароль"
-                        className="shrink-0 rounded-xl p-2 text-slate-400 transition hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-700"
+                        className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-700"
                       >
                         {copiedField === `list-${entry.id}` ? (
-                          <Check className="h-4 w-4 text-emerald-500" />
+                          <Check className="h-3.5 w-3.5 text-emerald-500" />
                         ) : (
-                          <Copy className="h-4 w-4" />
+                          <Copy className="h-3.5 w-3.5" />
                         )}
                       </button>
                     </div>
@@ -621,20 +669,20 @@ export default function App() {
           } min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50/50 dark:bg-slate-950`}
         >
           {draft ? (
-            <div className="mx-auto w-full max-w-2xl p-4 sm:p-6">
-              <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="mx-auto w-full max-w-2xl p-2.5 sm:p-4">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <button
                   onClick={() => setSelectedEntry(null)}
-                  className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold md:hidden dark:border-slate-700 dark:bg-slate-800"
+                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold md:hidden dark:border-slate-700 dark:bg-slate-800"
                 >
-                  <ArrowLeft className="h-4 w-4" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
                   Назад
                 </button>
                 <div className="hidden md:block">
                   <select
                     value={draft.sectionId}
                     onChange={(e) => void moveEntry(draft.id, e.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
                   >
                     {sections.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -644,13 +692,13 @@ export default function App() {
                   </select>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <button
                     onClick={() =>
                       void commitDraft({ ...draft, favorite: !draft.favorite })
                     }
                     title="В избранное"
-                    className="rounded-xl border border-slate-200 bg-white p-2 transition hover:bg-amber-50 dark:border-slate-800 dark:bg-slate-900"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 transition hover:bg-amber-50 dark:border-slate-800 dark:bg-slate-900"
                   >
                     <Star
                       className={`h-4 w-4 ${
@@ -667,21 +715,21 @@ export default function App() {
                       }
                     }}
                     title="Удалить запись"
-                    className="rounded-xl border border-slate-200 bg-white p-2 text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-red-500/10"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-red-500/10"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4 dark:border-slate-800 dark:bg-slate-900">
                 <FieldRow
                   label="Аккаунт / Название"
                   value={draft.title}
                   onChange={(v) => void commitDraft({ ...draft, title: v })}
                   onCopy={() => void quickCopy("title", draft.title, "Название")}
                   copied={copiedField === "title"}
-                  placeholder="Например: Яндекс, Форум, Госуслуги"
+                  placeholder="Яндекс, Форум, Госуслуги"
                 />
 
                 <FieldRow
@@ -693,9 +741,10 @@ export default function App() {
                   placeholder="Имя пользователя"
                 />
 
+                {/* Password field + safe change mode + inline history */}
                 <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <div className="mb-0.5 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       Пароль
                     </label>
                     {strength && draft.password && (
@@ -714,8 +763,8 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  <div className="flex gap-1.5">
-                    <div className="relative flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative min-w-0 flex-1">
                       <input
                         type={showPw ? "text" : "password"}
                         value={draft.password}
@@ -723,12 +772,12 @@ export default function App() {
                           void commitDraft({ ...draft, password: e.target.value })
                         }
                         placeholder="Введите или сгенерируйте"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-3.5 pr-10 font-mono text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
+                        className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pl-3 pr-9 font-mono text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPw((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                       >
                         {showPw ? (
                           <EyeOff className="h-4 w-4" />
@@ -740,11 +789,11 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setGenApplyMode(true);
+                        setGenTarget("field");
                         setGenOpen(true);
                       }}
-                      title="Сгенерировать надёжный пароль"
-                      className="rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      title="Сгенерировать и подставить"
+                      className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                     >
                       <Wand2 className="h-4 w-4" />
                     </button>
@@ -754,7 +803,7 @@ export default function App() {
                         void quickCopy("password", draft.password, "Пароль", true)
                       }
                       title="Скопировать пароль"
-                      className="rounded-xl bg-indigo-600 px-3 text-white transition hover:bg-indigo-500"
+                      className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-2 text-white transition hover:bg-indigo-500"
                     >
                       {copiedField === "password" ? (
                         <Check className="h-4 w-4" />
@@ -763,27 +812,214 @@ export default function App() {
                       )}
                     </button>
                   </div>
+
+                  {/* Compact action pills: Safe password rotation & History */}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {!hasPendingChange && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingNewPassword(draft.id, "")}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[11px] font-medium text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Сменить пароль
+                      </button>
+                    )}
+                    {draft.history.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowHistory((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        <History className="h-3 w-3" />
+                        История ({draft.history.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Safe Password Change Panel: Old + New side by side until applied */}
+                  {hasPendingChange && (
+                    <div className="mt-2 space-y-2 rounded-xl border border-indigo-300/70 bg-indigo-50/50 p-2.5 dark:border-indigo-500/35 dark:bg-indigo-950/30">
+                      <div className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                        Смена пароля — старый сохранится в истории только после нажатия «Применить»
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white/80 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900/70">
+                        <span className="shrink-0 text-[11px] text-slate-500">
+                          Старый:
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-slate-700 dark:text-slate-200">
+                          {showPw ? draft.password || "—" : "••••••••"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void quickCopy("old-pw", draft.password, "Старый пароль", true)
+                          }
+                          title="Скопировать старый пароль"
+                          className="shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-800"
+                        >
+                          {copiedField === "old-pw" ? "Скоп." : "Коп."}
+                        </button>
+                      </div>
+
+                      <div>
+                        <div className="mb-0.5 flex items-center justify-between">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Новый пароль:
+                          </span>
+                          {pendingStrength && pendingPw && (
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                pendingStrength.score <= 1
+                                  ? "text-red-500"
+                                  : pendingStrength.score === 2
+                                  ? "text-amber-500"
+                                  : pendingStrength.score === 3
+                                  ? "text-blue-500"
+                                  : "text-emerald-500"
+                              }`}
+                            >
+                              {pendingStrength.label} • {pendingStrength.bits} бит
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={pendingPw}
+                            onChange={(e) =>
+                              setPendingNewPassword(draft.id, e.target.value)
+                            }
+                            placeholder="Сгенерируйте или введите новый"
+                            className="min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-indigo-500 dark:border-indigo-500/40 dark:bg-slate-950"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGenTarget("pending");
+                              setGenOpen(true);
+                            }}
+                            title="Сгенерировать новый"
+                            className="shrink-0 rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-indigo-600 hover:bg-indigo-50 dark:border-indigo-500/40 dark:bg-slate-900 dark:text-indigo-300"
+                          >
+                            <Wand2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!pendingPw}
+                            onClick={() =>
+                              void quickCopy("new-pw", pendingPw, "Новый пароль", true)
+                            }
+                            title="Скопировать новый пароль"
+                            className="shrink-0 rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-slate-700 disabled:opacity-40 dark:border-indigo-500/40 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            {copiedField === "new-pw" ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setPendingNewPassword(draft.id, null)}
+                          className="flex-1 rounded-lg border border-slate-300 bg-white py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          Отмена
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!pendingPw}
+                          onClick={() =>
+                            void applyPasswordChange(draft.id, pendingPw)
+                          }
+                          className="flex-1 rounded-lg bg-emerald-600 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
+                        >
+                          Применить новый
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Inline Password History */}
+                  {showHistory && draft.history.length > 0 && (
+                    <div className="mt-2 space-y-1 rounded-xl border border-slate-200 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-950/60">
+                      {draft.history.map((h, i) => (
+                        <div
+                          key={`${h.changedAt}-${i}`}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1 text-xs dark:bg-slate-900"
+                        >
+                          <span className="min-w-0 flex-1 truncate font-mono text-slate-600 dark:text-slate-300">
+                            {showPw ? h.password : "••••••••"}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-slate-400">
+                            {new Date(h.changedAt).toLocaleDateString("ru-RU")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void quickCopy(
+                                `hist-${i}`,
+                                h.password,
+                                "Старый пароль",
+                                true
+                              )
+                            }
+                            title="Копировать"
+                            className="shrink-0 rounded p-1 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-500/10"
+                          >
+                            {copiedField === `hist-${i}` ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  "Вернуть этот пароль как текущий? Нынешний переместится в историю."
+                                )
+                              ) {
+                                void restorePasswordFromHistory(draft.id, h.password);
+                              }
+                            }}
+                            title="Восстановить как текущий"
+                            className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
+                {/* Web / Site (with min-w-0 fix so Copy button never clips on mobile!) */}
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <label className="mb-0.5 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Web / Сайт
                   </label>
-                  <div className="flex gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <input
                       value={draft.url}
                       onChange={(e) =>
                         void commitDraft({ ...draft, url: e.target.value })
                       }
                       placeholder="https://example.com"
-                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
+                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
                     />
                     {draft.url && (
                       <button
                         type="button"
                         onClick={() => void openExternalUrl(draft.url)}
                         title="Открыть в браузере"
-                        className="rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                       >
                         <ExternalLink className="h-4 w-4" />
                       </button>
@@ -791,7 +1027,8 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void quickCopy("url", draft.url, "Адрес сайта")}
-                      className="rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      title="Скопировать"
+                      className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                     >
                       {copiedField === "url" ? (
                         <Check className="h-4 w-4 text-emerald-500" />
@@ -812,29 +1049,29 @@ export default function App() {
                 />
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <label className="mb-0.5 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Комментарий
                   </label>
                   <textarea
-                    rows={4}
+                    rows={3}
                     value={draft.notes}
                     onChange={(e) =>
                       void commitDraft({ ...draft, notes: e.target.value })
                     }
-                    placeholder="Дополнительные заметки, контрольные вопросы..."
-                    className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
+                    placeholder="Дополнительные заметки..."
+                    className="w-full resize-y rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
 
                 {/* Mobile section switcher */}
                 <div className="md:hidden">
-                  <label className="mb-1 block text-xs font-medium text-slate-500">
+                  <label className="mb-0.5 block text-[11px] font-medium text-slate-500">
                     Раздел
                   </label>
                   <select
                     value={draft.sectionId}
                     onChange={(e) => void moveEntry(draft.id, e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                   >
                     {sections.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -844,62 +1081,17 @@ export default function App() {
                   </select>
                 </div>
 
-                {draft.history.length > 0 && (
-                  <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setShowHistory((v) => !v)}
-                      className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-indigo-600"
-                    >
-                      <History className="h-3.5 w-3.5" />
-                      История паролей ({draft.history.length})
-                    </button>
-                    {showHistory && (
-                      <div className="mt-2 space-y-1.5">
-                        {draft.history.map((h, i) => (
-                          <div
-                            key={`${h.changedAt}-${i}`}
-                            className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-950"
-                          >
-                            <span className="font-mono text-slate-500">
-                              {showPw ? h.password : "••••••••••"}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] text-slate-400">
-                                {new Date(h.changedAt).toLocaleDateString("ru-RU")}
-                              </span>
-                              <button
-                                onClick={() =>
-                                  void quickCopy(
-                                    `hist-${i}`,
-                                    h.password,
-                                    "Старый пароль",
-                                    true
-                                  )
-                                }
-                                className="text-indigo-600 hover:underline"
-                              >
-                                Коп.
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="text-right text-[11px] text-slate-400">
+                <div className="text-right text-[10px] text-slate-400">
                   Обновлено: {new Date(draft.updatedAt).toLocaleString("ru-RU")}
                 </div>
               </div>
             </div>
           ) : (
             <div className="flex h-full flex-col items-center justify-center p-8 text-center text-slate-400">
-              <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-3xl bg-slate-200/60 dark:bg-slate-800/60">
-                <Shield className="h-8 w-8" />
+              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/60 dark:bg-slate-800/60">
+                <Shield className="h-7 w-7" />
               </div>
-              <p className="text-base font-semibold text-slate-600 dark:text-slate-300">
+              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Выберите запись или создайте новую
               </p>
               <p className="mt-1 text-xs">
@@ -915,9 +1107,9 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={handleSaveSectionModal}
-            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
           >
-            <h3 className="mb-3 text-base font-bold">
+            <h3 className="mb-2.5 text-sm font-bold">
               {renameSectionId ? "Переименовать раздел" : "Новый раздел"}
             </h3>
             <input
@@ -926,19 +1118,19 @@ export default function App() {
               value={sectionDraft}
               onChange={(e) => setSectionDraft(e.target.value)}
               placeholder="Например: Банки, Форумы, Почта"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
             />
-            <div className="mt-4 flex gap-2">
+            <div className="mt-3 flex gap-2">
               <button
                 type="button"
                 onClick={() => setNewSectionModal(false)}
-                className="flex-1 rounded-xl border border-slate-300 py-2 text-sm dark:border-slate-700"
+                className="flex-1 rounded-lg border border-slate-300 py-1.5 text-xs font-medium dark:border-slate-700"
               >
                 Отмена
               </button>
               <button
                 type="submit"
-                className="flex-1 rounded-xl bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+                className="flex-1 rounded-lg bg-indigo-600 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
               >
                 Сохранить
               </button>
@@ -950,8 +1142,11 @@ export default function App() {
       <PasswordGeneratorModal
         open={genOpen}
         onClose={() => setGenOpen(false)}
+        applyLabel={genTarget === "pending" ? "В «Новый пароль»" : "Подставить"}
         onApply={
-          genApplyMode && draft
+          genTarget === "pending" && draft
+            ? (pw) => setPendingNewPassword(draft.id, pw)
+            : genTarget === "field" && draft
             ? (pw) => void commitDraft({ ...draft, password: pw })
             : undefined
         }
@@ -979,18 +1174,18 @@ function SidebarItem({
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-sm transition ${
+      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[13px] transition ${
         active
           ? "bg-indigo-600 font-semibold text-white shadow-sm"
           : "text-slate-700 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
       }`}
     >
-      <span className="flex items-center gap-2 truncate">
+      <span className="flex items-center gap-1.5 truncate">
         {icon}
         <span className="truncate">{label}</span>
       </span>
       <span
-        className={`text-xs ${active ? "text-indigo-100" : "text-slate-400"}`}
+        className={`text-[11px] ${active ? "text-indigo-100" : "text-slate-400"}`}
       >
         {count}
       </span>
@@ -1015,21 +1210,21 @@ function FieldRow({
 }) {
   return (
     <div>
-      <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
+      <label className="mb-0.5 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
         {label}
       </label>
-      <div className="flex gap-1.5">
+      <div className="flex items-center gap-1.5">
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="flex-1 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
+          className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
         />
         <button
           type="button"
           onClick={onCopy}
           title="Скопировать"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
         >
           {copied ? (
             <Check className="h-4 w-4 text-emerald-500" />
@@ -1056,7 +1251,7 @@ function ToastStack({
         <button
           key={t.id}
           onClick={() => onDismiss(t.id)}
-          className={`pointer-events-auto rounded-2xl px-4 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
+          className={`pointer-events-auto rounded-xl px-3.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
             t.kind === "error"
               ? "bg-red-600/95 text-white"
               : t.kind === "success"
