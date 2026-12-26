@@ -25,6 +25,7 @@ import {
   RefreshCw,
   RotateCcw,
   ChevronDown,
+  ListChecks,
 } from "lucide-react";
 import { useVaultStore } from "./store/useVaultStore";
 import { LockScreen } from "./components/LockScreen";
@@ -32,6 +33,7 @@ import { SyncBadge } from "./components/SyncBadge";
 import { PasswordGeneratorModal } from "./components/PasswordGeneratorModal";
 import { ImportModal } from "./components/ImportModal";
 import { SettingsModal } from "./components/SettingsModal";
+import { CleanupModal } from "./components/CleanupModal";
 import { evaluatePassword } from "./utils/passwordGen";
 import { openExternalUrl } from "./utils/api";
 import type { Entry } from "./types/vault";
@@ -74,6 +76,7 @@ export default function App() {
   const [genTarget, setGenTarget] = useState<"none" | "field" | "pending">("none");
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
 
   const [showPw, setShowPw] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -356,6 +359,13 @@ export default function App() {
             className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Wand2 className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => setCleanupOpen(true)}
+            title="Чистка и проверка сайтов"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <ListChecks className="h-4 w-4" />
           </button>
           <button
             onClick={() => setImportOpen(true)}
@@ -1278,6 +1288,7 @@ export default function App() {
       />
       <ImportModal open={importOpen} onClose={() => setImportOpen(false)} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <CleanupModal open={cleanupOpen} onClose={() => setCleanupOpen(false)} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );

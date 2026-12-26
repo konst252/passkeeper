@@ -102,7 +102,7 @@ export function PasswordGeneratorModal({
               key={p.id}
               type="button"
               onClick={() => applyPreset(p.id, p.options)}
-              className={`rounded-xl border px-2 py-1.5 text-center transition ${
+              className={`min-w-0 rounded-xl border px-2 py-1.5 text-center transition ${
                 activePreset === p.id
                   ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
                   : "border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"

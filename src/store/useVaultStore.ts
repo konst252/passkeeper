@@ -62,6 +62,8 @@ interface VaultStore {
   updateEntry: (entry: Entry, recordHistory?: boolean) => Promise<void>;
   deleteEntry: (id: string) => Promise<void>;
   moveEntry: (id: string, targetSectionId: string) => Promise<void>;
+  bulkArchiveEntries: (ids: string[]) => Promise<number>;
+  bulkDeleteEntries: (ids: string[]) => Promise<number>;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -605,5 +607,79 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
       ),
     };
     await get().persistVault(next);
+  },
+
+  bulkArchiveEntries: async (ids) => {
+    const v = get().vault;
+    if (!v || ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const now = Date.now();
+
+    let archiveSec = v.sections.find(
+      (s) => !s.deletedAt && s.name.trim().toLowerCase() === "архив"
+    );
+    let nextSections = v.sections;
+    if (!archiveSec) {
+      archiveSec = {
+        id: newId(),
+        name: "Архив",
+        sortOrder: v.sections.filter((s) => !s.deletedAt).length,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      nextSections = [...v.sections, archiveSec];
+    }
+
+    const archiveId = archiveSec.id;
+    let moved = 0;
+    const nextEntries = v.entries.map((e) => {
+      if (idSet.has(e.id) && !e.deletedAt && e.sectionId !== archiveId) {
+        moved++;
+        return { ...e, sectionId: archiveId, updatedAt: now };
+      }
+      return e;
+    });
+
+    if (moved === 0) return 0;
+    await get().persistVault({
+      ...v,
+      updatedAt: now,
+      sections: nextSections,
+      entries: nextEntries,
+    });
+    get().toast(`Перенесено в «Архив»: ${moved}`, "success");
+    return moved;
+  },
+
+  bulkDeleteEntries: async (ids) => {
+    const v = get().vault;
+    if (!v || ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const now = Date.now();
+    let removed = 0;
+    const nextEntries = v.entries.map((e) => {
+      if (idSet.has(e.id) && !e.deletedAt) {
+        removed++;
+        return { ...e, deletedAt: now, updatedAt: now };
+      }
+      return e;
+    });
+    if (removed === 0) return 0;
+    await get().persistVault({
+      ...v,
+      updatedAt: now,
+      entries: nextEntries,
+    });
+    const curSel = get().selectedEntryId;
+    if (curSel && idSet.has(curSel)) {
+      set({ selectedEntryId: null });
+      saveLastLocation({
+        activeSectionId: get().activeSectionId,
+        specialFilter: get().specialFilter,
+        selectedEntryId: null,
+      });
+    }
+    get().toast(`Удалено записей: ${removed}`, "success");
+    return removed;
   },
 }));

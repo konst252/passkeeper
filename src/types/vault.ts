@@ -106,6 +106,28 @@ export interface ImportSummary {
 
 export type SpecialFilter = "all" | "favorites" | "weak" | "reused";
 
+export interface UrlCheckInput {
+  id: string;
+  url: string;
+}
+
+export type UrlCheckStatus =
+  | "ok"
+  | "restricted"
+  | "not_found"
+  | "server_error"
+  | "dead"
+  | "invalid";
+
+export interface UrlCheckResult {
+  id: string;
+  url: string;
+  status: UrlCheckStatus;
+  httpCode: number | null;
+  finalUrl: string | null;
+  message: string;
+}
+
 declare global {
   interface Window {
     PassKeeperAndroid?: {

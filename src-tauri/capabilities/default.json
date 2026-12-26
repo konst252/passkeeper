@@ -9,7 +9,7 @@
     "dialog:allow-save",
     "clipboard-manager:allow-write-text",
     "clipboard-manager:allow-clear",
-    "opener:allow-open-url",
+    "opener:default",
     "biometric:default"
   ]
 }

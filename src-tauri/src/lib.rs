@@ -8,6 +8,7 @@ mod merge;
 mod models;
 mod sync;
 mod updater;
+mod url_check;
 
 use commands::AppState;
 use tauri::Manager;
@@ -48,6 +49,8 @@ pub fn run() {
             commands::check_for_updates,
             commands::install_update,
             commands::get_app_version,
+            commands::open_external_url,
+            commands::check_urls_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PassKeeper");

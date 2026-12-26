@@ -271,18 +271,18 @@ export function SettingsModal({ open, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-4">
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 className="text-lg font-bold">Настройки</h2>
+      <div className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+          <h2 className="truncate text-base font-bold sm:text-lg">Настройки</h2>
           <button
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex gap-1 border-b border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="grid grid-cols-4 gap-1 border-b border-slate-200 bg-slate-50 p-1.5 sm:px-3 sm:py-2 dark:border-slate-800 dark:bg-slate-950/60">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -290,26 +290,26 @@ export function SettingsModal({ open, onClose }: Props) {
                 setTab(t.id);
                 setStatusMsg("");
               }}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition sm:text-sm ${
+              className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition sm:flex-row sm:gap-1.5 sm:px-2 sm:py-2 sm:text-xs ${
                 tab === t.id
                   ? "bg-white text-indigo-600 shadow-sm dark:bg-slate-800 dark:text-indigo-400"
                   : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
-              {t.icon}
-              <span>{t.label}</span>
+              <span className="shrink-0">{t.icon}</span>
+              <span className="max-w-full truncate">{t.label}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5">
           {tab === "cloud" && (
             <div className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-400">
                   Способ синхронизации
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2">
                   {[
                     { id: "yandexWebDav", label: "Яндекс.Диск" },
                     { id: "localFolder", label: "Папка облака" },
@@ -318,7 +318,7 @@ export function SettingsModal({ open, onClose }: Props) {
                     <button
                       key={item.id}
                       onClick={() => setMode(item.id as SyncMode)}
-                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      className={`min-w-0 rounded-xl border px-3 py-2 text-center text-xs font-semibold leading-tight transition ${
                         mode === item.id
                           ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
                           : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-400"
@@ -409,7 +409,7 @@ export function SettingsModal({ open, onClose }: Props) {
                       value={localFolderPath}
                       onChange={(e) => setLocalFolderPath(e.target.value)}
                       placeholder="C:\Users\...\YandexDisk\PassKeeper"
-                      className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                      className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
                     />
                     <button
                       type="button"
@@ -417,7 +417,7 @@ export function SettingsModal({ open, onClose }: Props) {
                         const p = await pickLocalFolder();
                         if (p) setLocalFolderPath(p);
                       }}
-                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      className="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                     >
                       <FolderOpen className="h-4 w-4" />
                     </button>
@@ -447,13 +447,13 @@ export function SettingsModal({ open, onClose }: Props) {
                 </div>
               )}
 
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 {mode !== "none" && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleTest()}
-                    className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-medium transition hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-center text-sm font-medium transition hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
                   >
                     Проверить
                   </button>
@@ -462,10 +462,10 @@ export function SettingsModal({ open, onClose }: Props) {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSave()}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
                 >
-                  {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Сохранить
+                  {busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+                  <span>Сохранить</span>
                 </button>
               </div>
             </div>
@@ -529,9 +529,9 @@ export function SettingsModal({ open, onClose }: Props) {
               {bioAvailable && (
                 <div className="space-y-2 rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
                       <Fingerprint className="h-6 w-6 shrink-0 text-indigo-500" />
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-sm font-semibold">Отпечаток пальца</div>
                         <div className="text-xs text-slate-500">
                           Быстрый вход без ввода мастер-пароля
@@ -623,17 +623,19 @@ export function SettingsModal({ open, onClose }: Props) {
                     {backups.map((b) => (
                       <div
                         key={b.filename}
-                        className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-800"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-800"
                       >
-                        <div>
-                          <div className="font-mono font-medium">{b.filename}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-mono font-medium">
+                            {b.filename}
+                          </div>
                           <div className="text-slate-400">
                             {(b.sizeBytes / 1024).toFixed(1)} КБ
                           </div>
                         </div>
                         <button
                           onClick={() => void handleRestore(b.filename)}
-                          className="rounded-lg bg-slate-100 px-2.5 py-1 font-medium hover:bg-indigo-100 hover:text-indigo-700 dark:bg-slate-800 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-300"
+                          className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 font-medium hover:bg-indigo-100 hover:text-indigo-700 dark:bg-slate-800 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-300"
                         >
                           Восстановить
                         </button>
@@ -678,20 +680,20 @@ export function SettingsModal({ open, onClose }: Props) {
                   placeholder="github_pat_... (право Contents: Read)"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <button
                     onClick={() => void handleSave()}
-                    className="flex-1 rounded-xl border border-slate-300 py-2 text-xs font-semibold dark:border-slate-700"
+                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-center text-xs font-semibold dark:border-slate-700"
                   >
                     Сохранить токен
                   </button>
                   <button
                     disabled={busy}
                     onClick={() => void handleCheckUpdate()}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
                   >
-                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    Проверить обновления
+                    {busy && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+                    <span>Проверить обновления</span>
                   </button>
                 </div>
               </div>
@@ -718,10 +720,10 @@ export function SettingsModal({ open, onClose }: Props) {
                         <button
                           disabled={busy}
                           onClick={() => void handleInstallUpdate()}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
                         >
-                          <Download className="h-4 w-4" />
-                          Скачать и установить
+                          <Download className="h-4 w-4 shrink-0" />
+                          <span className="truncate">Скачать и установить</span>
                         </button>
                         <button
                           onClick={() =>
@@ -729,7 +731,7 @@ export function SettingsModal({ open, onClose }: Props) {
                               toast(String(e), "error")
                             )
                           }
-                          className="rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700"
+                          className="shrink-0 rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700"
                           title="Открыть на GitHub"
                         >
                           <ExternalLink className="h-4 w-4" />

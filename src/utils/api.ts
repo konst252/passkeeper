@@ -11,6 +11,8 @@ import type {
   SyncMode,
   SyncResult,
   UpdateInfo,
+  UrlCheckInput,
+  UrlCheckResult,
   Vault,
   VaultStatus,
 } from "../types/vault";
@@ -78,6 +80,10 @@ export const api = {
   installUpdate: (assetApiUrl: string, assetName: string) =>
     invoke<string>("install_update", { assetApiUrl, assetName }),
   getAppVersion: () => invoke<string>("get_app_version"),
+  openExternalUrlNative: (url: string) =>
+    invoke<void>("open_external_url", { url }),
+  checkUrlsStatus: (inputs: UrlCheckInput[]) =>
+    invoke<UrlCheckResult[]>("check_urls_status", { inputs }),
 };
 
 export async function copySecret(text: string): Promise<void> {
@@ -148,30 +154,39 @@ export function installAndroidApk(
 export async function openExternalUrl(rawUrl: string): Promise<void> {
   const trimmed = rawUrl.trim();
   if (!trimmed) return;
-  const full = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const full = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.includes("://")
+    ? trimmed
+    : `https://${trimmed}`;
 
-  // Prefer native Android Intent.ACTION_VIEW bridge so links never open inside WebView
+  // 1. Prefer native Android Intent.ACTION_VIEW bridge so links never open inside WebView
   if (window.PassKeeperAndroid?.openExternalUrl) {
     try {
       const opened = window.PassKeeperAndroid.openExternalUrl(full);
       if (opened) return;
     } catch {
-      // fall through to Tauri opener
+      // fall through
     }
   }
 
+  // 2. Native Rust command (uses tauri-plugin-opener + Windows rundll32 fallback)
+  try {
+    await api.openExternalUrlNative(full);
+    return;
+  } catch {
+    // fall through
+  }
+
+  // 3. Tauri plugin JS API fallback
   try {
     await openUrl(full);
     return;
   } catch (err) {
-    if (isAndroidDevice()) {
-      throw new Error(
-        `Не удалось открыть ссылку во внешнем браузере: ${String(err)}`
-      );
-    }
+    throw new Error(
+      `Не удалось открыть ссылку во внешнем браузере: ${String(err)}`
+    );
   }
-
-  window.open(full, "_blank", "noopener,noreferrer");
 }
 
 export async function isBiometricAvailable(): Promise<boolean> {

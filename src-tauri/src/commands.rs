@@ -20,6 +20,7 @@ use crate::models::{
 use crate::sync::local_folder;
 use crate::sync::webdav::WebDavClient;
 use crate::updater::{check_github_update, download_and_launch_update};
+use crate::url_check::{check_urls_batch, UrlCheckInput, UrlCheckResult};
 
 pub struct AppState {
     pub app_data_dir: PathBuf,
@@ -857,4 +858,41 @@ pub async fn install_update(
 #[tauri::command]
 pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let trimmed = url.trim();
+    let full = if trimmed.to_lowercase().starts_with("http://")
+        || trimmed.to_lowercase().starts_with("https://")
+    {
+        trimmed.to_string()
+    } else if trimmed.contains("://") {
+        return Err("Поддерживаются только ссылки http:// и https://".into());
+    } else {
+        format!("https://{trimmed}")
+    };
+
+    if app.opener().open_url(&full, None::<&str>).is_ok() {
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &full])
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Err("Не удалось открыть ссылку во внешнем браузере".into())
+}
+
+#[tauri::command]
+pub async fn check_urls_status(inputs: Vec<UrlCheckInput>) -> Result<Vec<UrlCheckResult>, String> {
+    check_urls_batch(inputs).await
 }

@@ -60,8 +60,8 @@ export function ImportModal({ open, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:rounded-3xl sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Upload className="h-5 w-5 text-indigo-500" />
@@ -132,17 +132,17 @@ export function ImportModal({ open, onClose }: Props) {
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-medium dark:border-slate-700"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-center text-xs font-medium sm:text-sm dark:border-slate-700"
             >
               Закрыть
             </button>
             <button
               type="submit"
               disabled={!filePath || loading}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50 sm:text-sm"
             >
-              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              Импортировать
+              {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+              <span className="truncate">Импортировать</span>
             </button>
           </div>
         </form>
