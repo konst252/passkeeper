@@ -102,10 +102,17 @@ fn to_public_settings(dir: &Path, s: &AppSettings) -> AppSettingsPublic {
         clipboard_clear_seconds: s.clipboard_clear_seconds,
         theme: s.theme.clone(),
         biometric_enabled: s.biometric_enabled,
+        biometric_auto_prompt: s.biometric_auto_prompt,
         last_sync_at: s.last_sync_at,
         github_repo: s.github_repo.clone(),
         has_github_token: keystore::get_github_token(dir).is_some(),
     }
+}
+
+#[tauri::command]
+pub fn get_current_vault(state: State<'_, AppState>) -> Result<Option<Vault>, String> {
+    let guard = state.inner.lock().map_err(|_| "Lock error")?;
+    Ok(guard.vault.clone())
 }
 
 #[tauri::command]
@@ -181,6 +188,17 @@ pub fn set_biometric_enabled(
         keystore::clear_biometric_master(&state.app_data_dir)?;
     }
     guard.settings.biometric_enabled = enabled;
+    save_settings(&state.app_data_dir, &guard.settings)?;
+    Ok(to_public_settings(&state.app_data_dir, &guard.settings))
+}
+
+#[tauri::command]
+pub fn set_biometric_auto_prompt(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<AppSettingsPublic, String> {
+    let mut guard = state.inner.lock().map_err(|_| "Lock error")?;
+    guard.settings.biometric_auto_prompt = enabled;
     save_settings(&state.app_data_dir, &guard.settings)?;
     Ok(to_public_settings(&state.app_data_dir, &guard.settings))
 }
@@ -820,12 +838,20 @@ pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo,
 
 #[tauri::command]
 pub async fn install_update(
+    app: AppHandle,
     state: State<'_, AppState>,
     asset_api_url: String,
     asset_name: String,
 ) -> Result<String, String> {
     let token = keystore::get_github_token(&state.app_data_dir);
-    download_and_launch_update(&asset_api_url, &asset_name, token.as_deref()).await
+    let cache_dir = app.path().app_cache_dir().ok();
+    download_and_launch_update(
+        &asset_api_url,
+        &asset_name,
+        token.as_deref(),
+        cache_dir.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]

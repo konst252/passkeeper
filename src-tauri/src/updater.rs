@@ -1,6 +1,7 @@
 use reqwest::{header, Client};
 use semver::Version;
 use serde::Deserialize;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::models::UpdateInfo;
@@ -52,7 +53,7 @@ pub async fn check_github_update(
         .map_err(|e| format!("Ошибка соединения с GitHub: {e}"))?;
 
     if resp.status().as_u16() == 404 {
-        return Err("Релиз не найден. Для приватного репозитория укажите read-only токен GitHub в настройках.".into());
+        return Err("Релиз не найден. Проверьте имя репозитория (если репозиторий приватный — укажите read-only токен GitHub).".into());
     }
     if resp.status().as_u16() == 401 {
         return Err("Токен GitHub отклонён (401). Проверьте права Contents: Read.".into());
@@ -107,6 +108,7 @@ pub async fn download_and_launch_update(
     asset_api_url: &str,
     asset_name: &str,
     github_token: Option<&str>,
+    cache_dir: Option<&Path>,
 ) -> Result<String, String> {
     let client = Client::builder()
         .timeout(Duration::from_secs(180))
@@ -140,11 +142,35 @@ pub async fn download_and_launch_update(
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
-    let dest = std::env::temp_dir().join(if safe_name.is_empty() {
-        "passkeeper-update.exe".into()
+    let default_name = if cfg!(target_os = "android") {
+        "passkeeper-update.apk"
     } else {
-        safe_name
-    });
+        "passkeeper-update.exe"
+    };
+    let file_name = if safe_name.is_empty() {
+        default_name
+    } else {
+        &safe_name
+    };
+
+    #[cfg(target_os = "android")]
+    let target_dir = {
+        let base = cache_dir
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = base.join("updates");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("Не удалось создать папку для обновления: {e}"))?;
+        dir
+    };
+
+    #[cfg(not(target_os = "android"))]
+    let target_dir = {
+        let _ = cache_dir;
+        std::env::temp_dir()
+    };
+
+    let dest = target_dir.join(file_name);
 
     std::fs::write(&dest, &bytes).map_err(|e| format!("Не удалось сохранить установщик: {e}"))?;
 

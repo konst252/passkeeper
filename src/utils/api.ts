@@ -17,6 +17,7 @@ import type {
 
 export const api = {
   getStatus: () => invoke<VaultStatus>("get_status"),
+  getCurrentVault: () => invoke<Vault | null>("get_current_vault"),
   createVault: (masterPassword: string) =>
     invoke<Vault>("create_vault", { masterPassword }),
   unlockVault: (masterPassword: string) =>
@@ -24,6 +25,8 @@ export const api = {
   unlockWithBiometric: () => invoke<Vault>("unlock_with_biometric"),
   setBiometricEnabled: (enabled: boolean) =>
     invoke<AppSettingsPublic>("set_biometric_enabled", { enabled }),
+  setBiometricAutoPrompt: (enabled: boolean) =>
+    invoke<AppSettingsPublic>("set_biometric_auto_prompt", { enabled }),
   lockVault: () => invoke<void>("lock_vault"),
   saveVault: (vault: Vault) => invoke<Vault>("save_vault", { vault }),
   changeMasterPassword: (currentPassword: string, newPassword: string) =>
@@ -120,15 +123,55 @@ export async function pickHtmlSavePath(): Promise<string | null> {
   return typeof res === "string" ? res : null;
 }
 
+export function isAndroidBridgeAvailable(): boolean {
+  return typeof window !== "undefined" && Boolean(window.PassKeeperAndroid);
+}
+
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /android/i.test(navigator.userAgent);
+}
+
+export function installAndroidApk(
+  filePath: string
+): "launched" | "permission" | "unavailable" | "error" {
+  try {
+    const res = window.PassKeeperAndroid?.installApk(filePath);
+    if (res === "launched" || res === "permission") return res;
+    if (!res) return "unavailable";
+    return "error";
+  } catch {
+    return "error";
+  }
+}
+
 export async function openExternalUrl(rawUrl: string): Promise<void> {
   const trimmed = rawUrl.trim();
   if (!trimmed) return;
   const full = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+  // Prefer native Android Intent.ACTION_VIEW bridge so links never open inside WebView
+  if (window.PassKeeperAndroid?.openExternalUrl) {
+    try {
+      const opened = window.PassKeeperAndroid.openExternalUrl(full);
+      if (opened) return;
+    } catch {
+      // fall through to Tauri opener
+    }
+  }
+
   try {
     await openUrl(full);
-  } catch {
-    window.open(full, "_blank", "noopener,noreferrer");
+    return;
+  } catch (err) {
+    if (isAndroidDevice()) {
+      throw new Error(
+        `Не удалось открыть ссылку во внешнем браузере: ${String(err)}`
+      );
+    }
   }
+
+  window.open(full, "_blank", "noopener,noreferrer");
 }
 
 export async function isBiometricAvailable(): Promise<boolean> {

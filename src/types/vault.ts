@@ -55,6 +55,7 @@ export interface AppSettingsPublic {
   clipboardClearSeconds: number;
   theme: "system" | "light" | "dark";
   biometricEnabled: boolean;
+  biometricAutoPrompt: boolean;
   lastSyncAt: number | null;
   githubRepo: string;
   hasGithubToken: boolean;
@@ -104,3 +105,12 @@ export interface ImportSummary {
 }
 
 export type SpecialFilter = "all" | "favorites" | "weak" | "reused";
+
+declare global {
+  interface Window {
+    PassKeeperAndroid?: {
+      openExternalUrl: (url: string) => boolean;
+      installApk: (filePath: string) => string;
+    };
+  }
+}

@@ -28,6 +28,7 @@ interface VaultStore {
   specialFilter: SpecialFilter;
   selectedEntryId: string | null;
   searchQuery: string;
+  manualLock: boolean;
   pendingNewPasswords: Record<string, string>;
   syncState: SyncStateKind;
   syncMessage: string;
@@ -36,7 +37,7 @@ interface VaultStore {
 
   init: () => Promise<void>;
   setUnlockedVault: (vault: Vault) => Promise<void>;
-  lock: () => Promise<void>;
+  lock: (isManual?: boolean) => Promise<void>;
   refreshStatus: () => Promise<void>;
   setSettings: (s: AppSettingsPublic) => void;
   setActiveSection: (id: string | null) => void;
@@ -67,6 +68,78 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let clipboardTimer: ReturnType<typeof setTimeout> | null = null;
 let toastSeq = 1;
 
+const LAST_LOCATION_KEY = "pk_last_location_v1";
+
+interface SavedLocation {
+  activeSectionId: string | null;
+  specialFilter: SpecialFilter;
+  selectedEntryId: string | null;
+}
+
+function saveLastLocation(loc: SavedLocation): void {
+  try {
+    localStorage.setItem(LAST_LOCATION_KEY, JSON.stringify(loc));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadLastLocation(): SavedLocation | null {
+  try {
+    const raw = localStorage.getItem(LAST_LOCATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLocation>;
+    const validFilters: SpecialFilter[] = ["all", "favorites", "weak", "reused"];
+    const specialFilter = validFilters.includes(parsed.specialFilter as SpecialFilter)
+      ? (parsed.specialFilter as SpecialFilter)
+      : "all";
+    return {
+      activeSectionId:
+        typeof parsed.activeSectionId === "string" ? parsed.activeSectionId : null,
+      specialFilter,
+      selectedEntryId:
+        typeof parsed.selectedEntryId === "string" ? parsed.selectedEntryId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function resolveRestoredLocation(vault: Vault): SavedLocation {
+  const saved = loadLastLocation();
+  const activeSections = vault.sections.filter((s) => !s.deletedAt);
+  const firstSection = activeSections[0]?.id ?? null;
+
+  if (!saved) {
+    return {
+      activeSectionId: firstSection,
+      specialFilter: "all",
+      selectedEntryId: null,
+    };
+  }
+
+  let activeSectionId = saved.activeSectionId;
+  let specialFilter = saved.specialFilter;
+
+  if (specialFilter === "all") {
+    if (
+      activeSectionId &&
+      !activeSections.some((s) => s.id === activeSectionId)
+    ) {
+      activeSectionId = firstSection;
+    }
+  } else {
+    activeSectionId = null;
+  }
+
+  const entryExists =
+    saved.selectedEntryId !== null &&
+    vault.entries.some((e) => e.id === saved.selectedEntryId && !e.deletedAt);
+  const selectedEntryId = entryExists ? saved.selectedEntryId : null;
+
+  return { activeSectionId, specialFilter, selectedEntryId };
+}
+
 function newId(): string {
   return crypto.randomUUID();
 }
@@ -83,6 +156,7 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
   specialFilter: "all",
   selectedEntryId: null,
   searchQuery: "",
+  manualLock: false,
   pendingNewPasswords: {},
   syncState: "disabled",
   syncMessage: "",
@@ -95,10 +169,38 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
         api.getStatus(),
         api.getAppVersion().catch(() => "0.1.0"),
       ]);
+
+      let restoredVault: Vault | null = null;
+      let unlocked = status.unlocked;
+      let loc: SavedLocation = {
+        activeSectionId: null,
+        specialFilter: "all",
+        selectedEntryId: null,
+      };
+
+      // If WebView reloaded while backend state is still unlocked, hydrate vault into store
+      // instead of showing an empty unlocked UI.
+      if (status.unlocked) {
+        try {
+          restoredVault = await api.getCurrentVault();
+          if (restoredVault) {
+            loc = resolveRestoredLocation(restoredVault);
+          } else {
+            unlocked = false;
+          }
+        } catch {
+          unlocked = false;
+        }
+      }
+
       set({
         initialized: true,
         vaultExists: status.exists,
-        unlocked: status.unlocked,
+        unlocked,
+        vault: restoredVault,
+        activeSectionId: loc.activeSectionId,
+        specialFilter: loc.specialFilter,
+        selectedEntryId: loc.selectedEntryId,
         hasBiometricSecret: status.hasBiometricSecret,
         vaultPath: status.vaultPath,
         settings: status.settings,
@@ -127,30 +229,41 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
   },
 
   setUnlockedVault: async (vault) => {
-    const firstSection = vault.sections.find((s) => !s.deletedAt)?.id ?? null;
+    const loc = resolveRestoredLocation(vault);
     set({
       unlocked: true,
       vaultExists: true,
+      manualLock: false,
       vault,
-      activeSectionId: firstSection,
-      specialFilter: "all",
-      selectedEntryId: null,
+      activeSectionId: loc.activeSectionId,
+      specialFilter: loc.specialFilter,
+      selectedEntryId: loc.selectedEntryId,
       searchQuery: "",
     });
+    saveLastLocation(loc);
     await get().refreshStatus();
     if (get().settings?.sync.mode !== "none") {
       void get().syncNow(true);
     }
   },
 
-  lock: async () => {
+  lock: async (isManual = true) => {
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
+    const cur = get();
+    if (cur.unlocked) {
+      saveLastLocation({
+        activeSectionId: cur.activeSectionId,
+        specialFilter: cur.specialFilter,
+        selectedEntryId: cur.selectedEntryId,
+      });
+    }
     await api.lockVault().catch(() => {});
     set({
       unlocked: false,
+      manualLock: isManual,
       vault: null,
       selectedEntryId: null,
       searchQuery: "",
@@ -165,13 +278,32 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
       syncState: s.sync.mode === "none" ? "disabled" : get().syncState,
     }),
 
-  setActiveSection: (id) =>
-    set({ activeSectionId: id, specialFilter: "all", selectedEntryId: null }),
+  setActiveSection: (id) => {
+    set({ activeSectionId: id, specialFilter: "all", selectedEntryId: null });
+    saveLastLocation({
+      activeSectionId: id,
+      specialFilter: "all",
+      selectedEntryId: null,
+    });
+  },
 
-  setSpecialFilter: (f) =>
-    set({ specialFilter: f, activeSectionId: null, selectedEntryId: null }),
+  setSpecialFilter: (f) => {
+    set({ specialFilter: f, activeSectionId: null, selectedEntryId: null });
+    saveLastLocation({
+      activeSectionId: null,
+      specialFilter: f,
+      selectedEntryId: null,
+    });
+  },
 
-  setSelectedEntry: (id) => set({ selectedEntryId: id }),
+  setSelectedEntry: (id) => {
+    set({ selectedEntryId: id });
+    saveLastLocation({
+      activeSectionId: get().activeSectionId,
+      specialFilter: get().specialFilter,
+      selectedEntryId: id,
+    });
+  },
   setSearchQuery: (q) => set({ searchQuery: q }),
 
   setPendingNewPassword: (entryId, pw) =>
@@ -271,14 +403,26 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
       const res = await api.syncNow(forcePush);
       if (res.vault) {
         const curSec = get().activeSectionId;
+        const curEntry = get().selectedEntryId;
         const secStillExists = res.vault.sections.some(
           (s) => s.id === curSec && !s.deletedAt
         );
+        const entryStillExists = res.vault.entries.some(
+          (e) => e.id === curEntry && !e.deletedAt
+        );
+        const nextSec = secStillExists
+          ? curSec
+          : res.vault.sections.find((s) => !s.deletedAt)?.id ?? null;
+        const nextEntry = entryStillExists ? curEntry : null;
         set({
           vault: res.vault,
-          activeSectionId: secStillExists
-            ? curSec
-            : res.vault.sections.find((s) => !s.deletedAt)?.id ?? null,
+          activeSectionId: nextSec,
+          selectedEntryId: nextEntry,
+        });
+        saveLastLocation({
+          activeSectionId: nextSec,
+          specialFilter: get().specialFilter,
+          selectedEntryId: nextEntry,
         });
       }
       set({
@@ -320,6 +464,11 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
     const next: Vault = { ...v, updatedAt: now, sections: [...v.sections, sec] };
     await get().persistVault(next);
     set({ activeSectionId: sec.id, specialFilter: "all", selectedEntryId: null });
+    saveLastLocation({
+      activeSectionId: sec.id,
+      specialFilter: "all",
+      selectedEntryId: null,
+    });
     return sec;
   },
 
@@ -356,6 +505,11 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
     await get().persistVault(next);
     const fallback = next.sections.find((s) => !s.deletedAt)?.id ?? null;
     set({ activeSectionId: fallback, selectedEntryId: null });
+    saveLastLocation({
+      activeSectionId: fallback,
+      specialFilter: "all",
+      selectedEntryId: null,
+    });
   },
 
   addEntry: async (sectionId) => {
@@ -388,6 +542,11 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
     const next: Vault = { ...v, updatedAt: now, entries: [entry, ...v.entries] };
     await get().persistVault(next);
     set({ selectedEntryId: entry.id });
+    saveLastLocation({
+      activeSectionId: get().activeSectionId,
+      specialFilter: get().specialFilter,
+      selectedEntryId: entry.id,
+    });
     return entry;
   },
 
@@ -426,6 +585,11 @@ export const useVaultStore = create<VaultStore>((set, get) => ({
     await get().persistVault(next);
     if (get().selectedEntryId === id) {
       set({ selectedEntryId: null });
+      saveLastLocation({
+        activeSectionId: get().activeSectionId,
+        specialFilter: get().specialFilter,
+        selectedEntryId: null,
+      });
     }
   },
 

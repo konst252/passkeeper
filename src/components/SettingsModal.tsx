@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import {
   api,
+  installAndroidApk,
+  isAndroidBridgeAvailable,
   isBiometricAvailable,
   openExternalUrl,
   pickHtmlSavePath,
@@ -152,6 +154,23 @@ export function SettingsModal({ open, onClose }: Props) {
     }
   };
 
+  const handleToggleBioAutoPrompt = async () => {
+    try {
+      const next = await api.setBiometricAutoPrompt(
+        !settings.biometricAutoPrompt
+      );
+      setSettings(next);
+      toast(
+        next.biometricAutoPrompt
+          ? "При запуске будет сразу предлагаться отпечаток"
+          : "Автозапрос отпечатка при запуске отключён",
+        "success"
+      );
+    } catch (e) {
+      toast(String(e), "error");
+    }
+  };
+
   const handleChangeMaster = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -208,7 +227,11 @@ export function SettingsModal({ open, onClose }: Props) {
 
   const handleInstallUpdate = async () => {
     if (!updateInfo?.assetApiUrl || !updateInfo.assetName) {
-      if (updateInfo?.htmlUrl) void openExternalUrl(updateInfo.htmlUrl);
+      if (updateInfo?.htmlUrl) {
+        void openExternalUrl(updateInfo.htmlUrl).catch((e) =>
+          toast(String(e), "error")
+        );
+      }
       return;
     }
     setBusy(true);
@@ -217,7 +240,21 @@ export function SettingsModal({ open, onClose }: Props) {
         updateInfo.assetApiUrl,
         updateInfo.assetName
       );
-      toast(`Обновление скачано: ${path}`, "success");
+      if (isAndroidBridgeAvailable()) {
+        const res = installAndroidApk(path);
+        if (res === "launched") {
+          toast("Открываем установщик Android…", "success");
+        } else if (res === "permission") {
+          toast(
+            "Разрешите установку из PassKeeper в настройках Android и нажмите снова",
+            "info"
+          );
+        } else {
+          toast(`APK сохранён: ${path}`, "info");
+        }
+      } else {
+        toast(`Обновление скачано: ${path}`, "success");
+      }
     } catch (e) {
       toast(String(e), "error");
     } finally {
@@ -490,26 +527,46 @@ export function SettingsModal({ open, onClose }: Props) {
               </button>
 
               {bioAvailable && (
-                <div className="flex items-center justify-between rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
-                  <div className="flex items-center gap-3">
-                    <Fingerprint className="h-6 w-6 text-indigo-500" />
-                    <div>
-                      <div className="text-sm font-semibold">Отпечаток пальца</div>
-                      <div className="text-xs text-slate-500">
-                        Быстрый вход без ввода мастер-пароля
+                <div className="space-y-2 rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <Fingerprint className="h-6 w-6 shrink-0 text-indigo-500" />
+                      <div>
+                        <div className="text-sm font-semibold">Отпечаток пальца</div>
+                        <div className="text-xs text-slate-500">
+                          Быстрый вход без ввода мастер-пароля
+                        </div>
                       </div>
                     </div>
+                    <button
+                      onClick={() => void handleToggleBio()}
+                      className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                        settings.biometricEnabled
+                          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                          : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      }`}
+                    >
+                      {settings.biometricEnabled ? "Включён" : "Выключен"}
+                    </button>
                   </div>
-                  <button
-                    onClick={() => void handleToggleBio()}
-                    className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                      settings.biometricEnabled
-                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
-                        : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                    }`}
-                  >
-                    {settings.biometricEnabled ? "Включён" : "Выключен"}
-                  </button>
+
+                  {settings.biometricEnabled && (
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                      <div className="text-xs text-slate-600 dark:text-slate-300">
+                        Запрашивать отпечаток при запуске
+                      </div>
+                      <button
+                        onClick={() => void handleToggleBioAutoPrompt()}
+                        className={`shrink-0 rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
+                          settings.biometricAutoPrompt
+                            ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+                            : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                        }`}
+                      >
+                        {settings.biometricAutoPrompt ? "Вкл." : "Выкл."}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -607,7 +664,7 @@ export function SettingsModal({ open, onClose }: Props) {
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Read-only токен GitHub (для приватного репо){" "}
+                  GitHub-токен (необязательно){" "}
                   {settings.hasGithubToken && (
                     <span className="text-emerald-600 dark:text-emerald-400">
                       (уже сохранён)
@@ -667,7 +724,11 @@ export function SettingsModal({ open, onClose }: Props) {
                           Скачать и установить
                         </button>
                         <button
-                          onClick={() => void openExternalUrl(updateInfo.htmlUrl)}
+                          onClick={() =>
+                            void openExternalUrl(updateInfo.htmlUrl).catch((e) =>
+                              toast(String(e), "error")
+                            )
+                          }
                           className="rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700"
                           title="Открыть на GitHub"
                         >

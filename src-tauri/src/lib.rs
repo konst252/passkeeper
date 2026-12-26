@@ -26,10 +26,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            commands::get_current_vault,
             commands::create_vault,
             commands::unlock_vault,
             commands::unlock_with_biometric,
             commands::set_biometric_enabled,
+            commands::set_biometric_auto_prompt,
             commands::lock_vault,
             commands::save_vault,
             commands::change_master_password,

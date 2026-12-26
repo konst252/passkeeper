@@ -119,15 +119,187 @@ jobs:
       - name: Regenerate Android launcher icons
         run: npx tauri icon app-icon.svg
 
-      - name: Ensure Android permissions (Internet + Biometric)
+      - name: Ensure Android permissions, FileProvider & native bridge
         run: |
-          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.USE_BIOMETRIC" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <application|' "$MANIFEST"
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import textwrap
+
+          manifest_path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          manifest = manifest_path.read_text(encoding="utf-8")
+
+          for perm in [
+              "android.permission.INTERNET",
+              "android.permission.USE_BIOMETRIC",
+              "android.permission.REQUEST_INSTALL_PACKAGES",
+          ]:
+              if perm not in manifest:
+                  manifest = manifest.replace(
+                      "<application",
+                      f'<uses-permission android:name="{perm}" />\n    <application',
+                      1,
+                  )
+
+          if "<queries>" not in manifest:
+              queries_block = textwrap.dedent("""\
+                  <queries>
+                      <intent>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="https" />
+                      </intent>
+                      <intent>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="http" />
+                      </intent>
+                  </queries>
+                  <application""")
+              manifest = manifest.replace("<application", queries_block, 1)
+
+          if "passkeeper.fileprovider" not in manifest:
+              provider_block = textwrap.dedent("""\
+                      <provider
+                          android:name="androidx.core.content.FileProvider"
+                          android:authorities="${applicationId}.passkeeper.fileprovider"
+                          android:exported="false"
+                          android:grantUriPermissions="true">
+                          <meta-data
+                              android:name="android.support.FILE_PROVIDER_PATHS"
+                              android:resource="@xml/passkeeper_file_paths" />
+                      </provider>
+                  </application>""")
+              manifest = manifest.replace("</application>", provider_block, 1)
+
+          manifest_path.write_text(manifest, encoding="utf-8")
+
+          xml_dir = Path("src-tauri/gen/android/app/src/main/res/xml")
+          xml_dir.mkdir(parents=True, exist_ok=True)
+          file_paths_xml = textwrap.dedent("""\
+              <?xml version="1.0" encoding="utf-8"?>
+              <paths xmlns:android="http://schemas.android.com/apk/res/android">
+                  <cache-path name="apk_updates" path="updates/" />
+                  <cache-path name="cache_root" path="." />
+              </paths>
+              """)
+          (xml_dir / "passkeeper_file_paths.xml").write_text(file_paths_xml, encoding="utf-8")
+
+          main_act_candidates = list(
+              Path("src-tauri/gen/android/app/src/main/java").rglob("MainActivity.kt")
+          )
+          assert main_act_candidates, "MainActivity.kt not found"
+          main_act = main_act_candidates[0]
+          src = main_act.read_text(encoding="utf-8")
+
+          if "PassKeeperAndroid" not in src:
+              pkg_match = re.search(r'^package\s+([\w.]+)', src, re.MULTILINE)
+              pkg_name = pkg_match.group(1) if pkg_match else "com.konst252.passkeeper"
+
+              imports = textwrap.dedent("""\
+                  import android.content.Intent
+                  import android.net.Uri
+                  import android.os.Build
+                  import android.provider.Settings
+                  import android.webkit.JavascriptInterface
+                  import android.webkit.WebView
+                  import androidx.core.content.FileProvider
+                  import java.io.File
+                  """)
+              if pkg_match:
+                  insert_at = pkg_match.end()
+                  src = src[:insert_at] + "\n\n" + imports + src[insert_at:]
+              else:
+                  src = imports + "\n" + src
+
+              bridge_cls = textwrap.dedent("""\
+
+                  class PassKeeperBridge(private val activity: MainActivity) {
+                      @JavascriptInterface
+                      fun openExternalUrl(url: String): Boolean {
+                          return try {
+                              val trimmed = url.trim()
+                              if (!trimmed.startsWith("http://", ignoreCase = true) &&
+                                  !trimmed.startsWith("https://", ignoreCase = true)
+                              ) {
+                                  return false
+                              }
+                              val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                                  addCategory(Intent.CATEGORY_BROWSABLE)
+                                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                              }
+                              activity.startActivity(intent)
+                              true
+                          } catch (_: Throwable) {
+                              false
+                          }
+                      }
+
+                      @JavascriptInterface
+                      fun installApk(filePath: String): String {
+                          return try {
+                              val file = File(filePath)
+                              if (!file.exists()) return "error"
+
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                  !activity.packageManager.canRequestPackageInstalls()
+                              ) {
+                                  val settingsIntent = Intent(
+                                      Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                      Uri.parse("package:${activity.packageName}")
+                                  ).apply {
+                                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                  }
+                                  activity.startActivity(settingsIntent)
+                                  return "permission"
+                              }
+
+                              val uri = FileProvider.getUriForFile(
+                                  activity,
+                                  "${activity.packageName}.passkeeper.fileprovider",
+                                  file
+                              )
+                              val intent = Intent(Intent.ACTION_VIEW).apply {
+                                  setDataAndType(uri, "application/vnd.android.package-archive")
+                                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                              }
+                              activity.startActivity(intent)
+                              "launched"
+                          } catch (_: Throwable) {
+                              "error"
+                          }
+                      }
+                  }
+                  """)
+
+              override_fn = textwrap.dedent("""\
+
+                      override fun onWebViewCreate(webView: WebView) {
+                          super.onWebViewCreate(webView)
+                          webView.addJavascriptInterface(PassKeeperBridge(this), "PassKeeperAndroid")
+                      }
+                  """)
+
+              if re.search(r'class\s+MainActivity\s*:\s*TauriActivity\(\)\s*\{', src):
+                  src = re.sub(
+                      r'(class\s+MainActivity\s*:\s*TauriActivity\(\)\s*\{)',
+                      bridge_cls + "\n\\1\n" + override_fn,
+                      src,
+                      count=1,
+                  )
+              else:
+                  src = re.sub(
+                      r'(class\s+MainActivity\s*:\s*TauriActivity\(\))',
+                      bridge_cls + "\n\\1 {\n" + override_fn + "\n}",
+                      src,
+                      count=1,
+                  )
+
+              main_act.write_text(src, encoding="utf-8")
+              print(f"Patched {main_act} (package {pkg_name}) successfully")
+          print("AndroidManifest.xml, passkeeper_file_paths.xml and MainActivity.kt patched")
+          PY
 
       - name: Configure Android Release Signing
         env:

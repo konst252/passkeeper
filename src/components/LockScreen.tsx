@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Shield,
   Eye,
@@ -16,8 +16,14 @@ import { useVaultStore } from "../store/useVaultStore";
 type Mode = "unlock" | "create" | "connect";
 
 export function LockScreen() {
-  const { vaultExists, hasBiometricSecret, setUnlockedVault, toast } =
-    useVaultStore();
+  const {
+    vaultExists,
+    hasBiometricSecret,
+    settings,
+    manualLock,
+    setUnlockedVault,
+    toast,
+  } = useVaultStore();
 
   const [mode, setMode] = useState<Mode>(vaultExists ? "unlock" : "create");
   const [password, setPassword] = useState("");
@@ -26,6 +32,7 @@ export function LockScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [bioReady, setBioReady] = useState(false);
+  const autoPromptedRef = useRef(false);
 
   // Connect to Yandex.Disk WebDAV fields (for PC #2 & Android first run)
   const [webdavUrl, setWebdavUrl] = useState("https://webdav.yandex.ru");
@@ -52,7 +59,7 @@ export function LockScreen() {
     };
   }, [vaultExists, hasBiometricSecret]);
 
-  const handleBiometric = async () => {
+  const handleBiometric = useCallback(async () => {
     setError("");
     const ok = await promptBiometric("Разблокировать PassKeeper");
     if (!ok) return;
@@ -65,7 +72,22 @@ export function LockScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [setUnlockedVault]);
+
+  // Auto-trigger biometric prompt on launch/auto-lock when enabled in settings
+  useEffect(() => {
+    if (
+      autoPromptedRef.current ||
+      mode !== "unlock" ||
+      !bioReady ||
+      !settings?.biometricAutoPrompt ||
+      manualLock
+    ) {
+      return;
+    }
+    autoPromptedRef.current = true;
+    void handleBiometric();
+  }, [mode, bioReady, settings?.biometricAutoPrompt, manualLock, handleBiometric]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

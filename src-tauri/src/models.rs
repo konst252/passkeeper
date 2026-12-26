@@ -110,6 +110,10 @@ impl Default for SyncSettings {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -118,6 +122,8 @@ pub struct AppSettings {
     pub clipboard_clear_seconds: u32,
     pub theme: String,
     pub biometric_enabled: bool,
+    #[serde(default = "default_true")]
+    pub biometric_auto_prompt: bool,
     pub last_remote_etag: Option<String>,
     pub last_sync_at: Option<i64>,
     pub github_repo: String,
@@ -131,6 +137,7 @@ impl Default for AppSettings {
             clipboard_clear_seconds: 20,
             theme: "system".to_string(),
             biometric_enabled: false,
+            biometric_auto_prompt: true,
             last_remote_etag: None,
             last_sync_at: None,
             github_repo: "konst252/passkeeper".to_string(),
@@ -159,6 +166,7 @@ pub struct AppSettingsPublic {
     pub clipboard_clear_seconds: u32,
     pub theme: String,
     pub biometric_enabled: bool,
+    pub biometric_auto_prompt: bool,
     pub last_sync_at: Option<i64>,
     pub github_repo: String,
     pub has_github_token: bool,

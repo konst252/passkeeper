@@ -24,6 +24,7 @@ import {
   Repeat,
   RefreshCw,
   RotateCcw,
+  ChevronDown,
 } from "lucide-react";
 import { useVaultStore } from "./store/useVaultStore";
 import { LockScreen } from "./components/LockScreen";
@@ -59,6 +60,7 @@ export default function App() {
     restorePasswordFromHistory,
     copyWithTimer,
     dismissToast,
+    toast,
     addSection,
     renameSection,
     deleteSection,
@@ -80,6 +82,8 @@ export default function App() {
   const [newSectionModal, setNewSectionModal] = useState(false);
   const [renameSectionId, setRenameSectionId] = useState<string | null>(null);
   const [sectionDraft, setSectionDraft] = useState("");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSectionSearch, setMobileSectionSearch] = useState("");
 
   const searchRef = useRef<HTMLInputElement>(null);
   const idleRef = useRef<number>(Date.now());
@@ -134,7 +138,7 @@ export default function App() {
     window.addEventListener("touchstart", bump);
     const timer = setInterval(() => {
       if (Date.now() - idleRef.current > settings.autoLockMinutes * 60_000) {
-        void lock();
+        void lock(false);
       }
     }, 10_000);
     return () => {
@@ -163,7 +167,7 @@ export default function App() {
         setGenOpen(true);
       } else if (k === "l") {
         e.preventDefault();
-        void lock();
+        void lock(true);
       } else if (k === "s") {
         e.preventDefault();
         void syncNow(false);
@@ -368,7 +372,7 @@ export default function App() {
             <Settings className="h-4 w-4" />
           </button>
           <button
-            onClick={() => void lock()}
+            onClick={() => void lock(true)}
             title="Заблокировать (Ctrl+L)"
             className="rounded-lg p-1.5 text-slate-600 transition hover:bg-red-50 hover:text-red-600 dark:text-slate-300 dark:hover:bg-red-500/10 dark:hover:text-red-400"
           >
@@ -531,41 +535,158 @@ export default function App() {
             selectedEntry ? "hidden md:flex" : "flex"
           } w-full flex-col border-r border-slate-200 bg-white md:w-68 md:shrink-0 dark:border-slate-800 dark:bg-slate-900/80`}
         >
-          {/* Mobile horizontal section pills */}
-          <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-2.5 py-1.5 md:hidden dark:border-slate-800">
+          {/* Mobile section/filter dropdown */}
+          <div className="relative border-b border-slate-200 px-2.5 py-1.5 md:hidden dark:border-slate-800">
             <button
-              onClick={() => setSpecialFilter("all")}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                specialFilter === "all" && activeSectionId === null
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-              }`}
+              type="button"
+              onClick={() => {
+                setMobileSectionSearch("");
+                setMobileMenuOpen((v) => !v);
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-slate-700 transition active:scale-[0.99] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              Все ({activeEntriesAll.length})
+              <span className="flex min-w-0 items-center gap-2">
+                {specialFilter === "favorites" ? (
+                  <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
+                ) : specialFilter === "weak" ? (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                ) : specialFilter === "reused" ? (
+                  <Repeat className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                ) : activeSectionId ? (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                ) : (
+                  <Shield className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                )}
+                <span className="truncate">
+                  {activeSectionId
+                    ? sections.find((s) => s.id === activeSectionId)?.name ?? "Раздел"
+                    : specialFilter === "favorites"
+                    ? "Избранное"
+                    : specialFilter === "weak"
+                    ? "Слабые пароли"
+                    : specialFilter === "reused"
+                    ? "Повторяющиеся"
+                    : "Все записи"}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1.5 text-slate-400">
+                <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                  {activeSectionId
+                    ? activeEntriesAll.filter((e) => e.sectionId === activeSectionId).length
+                    : specialFilter === "favorites"
+                    ? favoritesCount
+                    : specialFilter === "weak"
+                    ? weakCount
+                    : specialFilter === "reused"
+                    ? reusedCount
+                    : activeEntriesAll.length}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${
+                    mobileMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </span>
             </button>
-            <button
-              onClick={() => setSpecialFilter("favorites")}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                specialFilter === "favorites"
-                  ? "bg-amber-500 text-white"
-                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-              }`}
-            >
-              ★ ({favoritesCount})
-            </button>
-            {sections.map((s) => (
-              <button
-                key={s.id}
-                onClick={() => setActiveSection(s.id)}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                  activeSectionId === s.id
-                    ? "bg-indigo-600 text-white"
-                    : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                }`}
-              >
-                {s.name}
-              </button>
-            ))}
+
+            {mobileMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setMobileMenuOpen(false)}
+                />
+                <div className="absolute left-2.5 right-2.5 top-[calc(100%-2px)] z-40 max-h-[60vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  {sections.length > 6 && (
+                    <div className="mb-1.5 px-1 pt-0.5">
+                      <input
+                        value={mobileSectionSearch}
+                        onChange={(e) => setMobileSectionSearch(e.target.value)}
+                        placeholder="Фильтр рубрик..."
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                  )}
+
+                  {!mobileSectionSearch.trim() && (
+                    <div className="space-y-0.5 border-b border-slate-100 pb-1.5 mb-1.5 dark:border-slate-800">
+                      <DropdownItem
+                        active={specialFilter === "all" && activeSectionId === null}
+                        icon={<Shield className="h-3.5 w-3.5 text-indigo-500" />}
+                        label="Все записи"
+                        count={activeEntriesAll.length}
+                        onClick={() => {
+                          setSpecialFilter("all");
+                          setMobileMenuOpen(false);
+                        }}
+                      />
+                      <DropdownItem
+                        active={specialFilter === "favorites"}
+                        icon={<Star className="h-3.5 w-3.5 text-amber-500" />}
+                        label="Избранное"
+                        count={favoritesCount}
+                        onClick={() => {
+                          setSpecialFilter("favorites");
+                          setMobileMenuOpen(false);
+                        }}
+                      />
+                      {weakCount > 0 && (
+                        <DropdownItem
+                          active={specialFilter === "weak"}
+                          icon={<AlertTriangle className="h-3.5 w-3.5 text-red-500" />}
+                          label="Слабые пароли"
+                          count={weakCount}
+                          onClick={() => {
+                            setSpecialFilter("weak");
+                            setMobileMenuOpen(false);
+                          }}
+                        />
+                      )}
+                      {reusedCount > 0 && (
+                        <DropdownItem
+                          active={specialFilter === "reused"}
+                          icon={<Repeat className="h-3.5 w-3.5 text-orange-500" />}
+                          label="Повторяющиеся"
+                          count={reusedCount}
+                          onClick={() => {
+                            setSpecialFilter("reused");
+                            setMobileMenuOpen(false);
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-0.5">
+                    {sections
+                      .filter((s) =>
+                        mobileSectionSearch.trim()
+                          ? s.name
+                              .toLowerCase()
+                              .includes(mobileSectionSearch.trim().toLowerCase())
+                          : true
+                      )
+                      .map((s) => {
+                        const count = activeEntriesAll.filter(
+                          (e) => e.sectionId === s.id
+                        ).length;
+                        return (
+                          <DropdownItem
+                            key={s.id}
+                            active={activeSectionId === s.id}
+                            icon={<Folder className="h-3.5 w-3.5 text-slate-400" />}
+                            label={s.name}
+                            count={count}
+                            onClick={() => {
+                              setActiveSection(s.id);
+                              setMobileMenuOpen(false);
+                            }}
+                          />
+                        );
+                      })}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 dark:border-slate-800/80">
@@ -1017,7 +1138,11 @@ export default function App() {
                     {draft.url && (
                       <button
                         type="button"
-                        onClick={() => void openExternalUrl(draft.url)}
+                        onClick={() =>
+                          void openExternalUrl(draft.url).catch((e) =>
+                            toast(String(e), "error")
+                          )
+                        }
                         title="Открыть в браузере"
                         className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                       >
@@ -1155,6 +1280,41 @@ export default function App() {
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
+  );
+}
+
+function DropdownItem({
+  active,
+  icon,
+  label,
+  count,
+  onClick,
+}: {
+  active: boolean;
+  icon: React.ReactNode;
+  label: string;
+  count: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition ${
+        active
+          ? "bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+          : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+      }`}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="shrink-0">{icon}</span>
+        <span className="truncate">{label}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <span className="text-[11px] text-slate-400">{count}</span>
+        {active && <Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />}
+      </span>
+    </button>
   );
 }
 
